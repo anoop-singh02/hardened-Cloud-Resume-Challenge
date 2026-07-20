@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars and fill in your own values.
+# terraform.tfvars is gitignored on purpose — don't commit it.
+
+aws_region         = "us-east-1"
+environment        = "prod"
+domain_name        = "yourdomain.dev"
+subdomain          = "resume"
+hosted_zone_id     = "Z0123456789EXAMPLE"
+alert_email        = "you@example.com"
+monthly_budget_usd = 10

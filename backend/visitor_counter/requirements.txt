@@ -1,0 +1,4 @@
+# boto3 ships preinstalled in the Lambda Python runtime — don't
+# bundle it into the deploy zip, it just bloats the package.
+# This file is intentionally near-empty; add real runtime deps here
+# if the function grows beyond boto3.

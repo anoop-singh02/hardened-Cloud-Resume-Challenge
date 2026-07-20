@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anoop — Cloud &amp; DevOps</title>
+  <meta name="description" content="Resume and portfolio — cloud infrastructure, IaC, and automation." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!--
+    TODO before this goes live:
+    - This uses "Anoop" as the display name (the only name confirmed
+      for this project) — add a surname below if you want the full
+      name shown.
+    - Confirm you're OK with the email below being public before deploying.
+  -->
+
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">// cloud &amp; devops</p>
+      <h1>Anoop</h1>
+      <p class="tagline">Service Operations Coordinator turned cloud builder — Regina, SK</p>
+      <nav class="contact-links" aria-label="Contact">
+        <a href="mailto:anoop.panesar@hotmail.com">anoop.panesar@hotmail.com</a>
+        <a href="https://linkedin.com/in/anoop-singh02" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/anoop-singh02" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <section aria-labelledby="summary-heading">
+      <h2 id="summary-heading">Summary</h2>
+      <!-- Fill in 2-3 sentences in your own words: what you do day to
+           day, what you're building toward, what makes you worth a
+           callback. Keep it concrete, not generic. -->
+      <p class="fill-in">
+        [Add a short summary — your IT/service-ops background, the
+        cloud skills you've built (Terraform, AWS, CI/CD), and what
+        kind of role you're aiming at next.]
+      </p>
+    </section>
+
+    <section aria-labelledby="skills-heading">
+      <h2 id="skills-heading">Skills</h2>
+      <div class="skills-grid">
+        <div class="skill-group">
+          <h3>Cloud</h3>
+          <ul>
+            <li>AWS (Lambda, API Gateway, DynamoDB, S3, CloudFront, IAM)</li>
+            <li>AWS Certified Cloud Practitioner</li>
+          </ul>
+        </div>
+        <div class="skill-group">
+          <h3>Infrastructure as Code</h3>
+          <ul>
+            <li>Terraform (modules, remote state, GitHub Actions integration)</li>
+          </ul>
+        </div>
+        <div class="skill-group">
+          <h3>CI/CD &amp; Automation</h3>
+          <ul>
+            <li>GitHub Actions (OIDC, multi-environment pipelines)</li>
+          </ul>
+        </div>
+        <div class="skill-group">
+          <h3>Security &amp; Monitoring</h3>
+          <ul>
+            <li>IAM least-privilege design, WAF, CloudWatch alarms</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="experience-heading">
+      <h2 id="experience-heading">Experience</h2>
+      <article class="entry">
+        <div class="entry-head">
+          <h3>Service Operations Coordinator</h3>
+          <span class="entry-meta">EhOS IT Solutions — MSP serving SMB &amp; nonprofit clients</span>
+        </div>
+        <ul class="fill-in">
+          <!-- Add 2-4 bullets in your own words, ideally with numbers:
+               ticket volume, SLAs, process improvements you drove,
+               tools you administer. Don't let me guess at these for you. -->
+          <li>[Add your own bullet points here — specifics, not filler]</li>
+        </ul>
+      </article>
+    </section>
+
+    <section aria-labelledby="education-heading">
+      <h2 id="education-heading">Education &amp; Certifications</h2>
+      <ul class="plain-list">
+        <li><strong>BSc, Computing Science</strong> — Thompson Rivers University, Aug 2025</li>
+        <li><strong>Diploma, Administrative Information Management</strong> — SAIT, Apr 2020</li>
+        <li><strong>AWS Certified Cloud Practitioner</strong> — 2025</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="projects-heading">
+      <h2 id="projects-heading">Projects</h2>
+      <article class="entry">
+        <div class="entry-head">
+          <h3>This site</h3>
+          <span class="entry-meta">Terraform · Lambda · DynamoDB · CloudFront · GitHub Actions</span>
+        </div>
+        <p>
+          Serverless resume site with a Terraform-managed backend, a
+          least-privilege IAM policy for the counter Lambda, WAF rate
+          limiting in front of CloudFront, and a two-workflow CI/CD
+          pipeline. Source on
+          <a href="https://github.com/anoop-singh02/hardened-Cloud-Resume-Challenge" target="_blank" rel="noopener">GitHub</a>.
+        </p>
+      </article>
+      <article class="entry">
+        <div class="entry-head">
+          <h3>Containerized platform capstone</h3>
+          <span class="entry-meta">Docker · Kubernetes · Terraform · Prometheus/Grafana</span>
+        </div>
+        <p class="fill-in">[Link this once the second project is live.]</p>
+      </article>
+    </section>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p class="counter" aria-live="polite">
+        <span class="counter-label">visitors:</span>
+        <span id="visitor-count">------</span>
+        <span class="cursor" aria-hidden="true">_</span>
+      </p>
+      <p class="built-with">Built with Terraform, deployed via GitHub Actions.</p>
+    </div>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+name: Deploy Frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      # The frontend is static and doesn't know its own API's URL at
+      # build time — this writes it in as a small config file rather
+      # than hardcoding it into script.js.
+      - name: Inject API endpoint into frontend config
+        run: |
+          echo "window.API_ENDPOINT = \"${{ secrets.API_ENDPOINT }}\";" > frontend/config.js
+
+      - name: Sync to S3
+        run: aws s3 sync frontend/ s3://${{ secrets.SITE_BUCKET_NAME }} --delete
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --paths "/*"
