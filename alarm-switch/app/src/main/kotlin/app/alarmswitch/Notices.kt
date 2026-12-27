@@ -1,0 +1,177 @@
+package app.alarmswitch
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import app.alarmswitch.core.Book
+import app.alarmswitch.core.Occurrence
+import app.alarmswitch.core.Stretch
+import app.alarmswitch.core.face
+import app.alarmswitch.core.look
+import app.alarmswitch.ring.RingActivity
+import app.alarmswitch.ui.MainActivity
+import java.time.Duration
+import java.time.ZoneId
+
+/** Everything the app says outside its own screens. */
+internal object Notices {
+    private const val RINGING = "ringing"
+    private const val BETWEEN = "between"
+    private const val EVENING = "evening"
+    private const val BETWEEN_ID = 2
+    private const val EVENING_ID = 3
+    private const val UPDATES = "updates"
+    private const val UNANSWERED_ID = 4
+    private const val UPDATE_ID = 5
+
+    fun createChannels(context: Context) {
+        val ringing = NotificationChannel(RINGING, "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Shows a ringing alarm over the lock screen, with its Stop button"
+            // The alarm makes its own sound, at its own loudness.
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        val between = NotificationChannel(BETWEEN, "Between alarms", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Says when the next one rings, with the I'm up button"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        val evening = NotificationChannel(EVENING, "Evening reminder", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Says so if tomorrow's alarms were switched off earlier and may be forgotten"
+        }
+        val updates = NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Says what is new after the app has updated itself"
+        }
+        context.notifications.createNotificationChannels(listOf(ringing, between, evening, updates))
+    }
+
+    /** [alarm] is null for an alarm that was switched off in the instant it went off. */
+    fun ringing(context: Context, alarm: Occurrence?, rest: Stretch?): Notification {
+        val words = context.wording()
+        val screen = PendingIntent.getActivity(
+            context, 0, Intent(context, RingActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return build(context, RINGING) {
+            setContentTitle(if (alarm == null) "Alarm" else "${words.clock(alarm.at)} alarm")
+            setContentText(rest?.let { "Next one at ${words.clock(it.first.at)}, ${it.count} left" })
+            setCategory(Notification.CATEGORY_ALARM)
+            setVisibility(Notification.VISIBILITY_PUBLIC)
+            setOngoing(true)
+            setContentIntent(screen)
+            setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            if (alarm != null) {
+                setFullScreenIntent(screen, true)
+                // Swiping it away has to mean something, and the sound must not carry on without it.
+                setDeleteIntent(tap(context, TapReceiver.STOP))
+                addAction(action(context, "Stop", TapReceiver.STOP))
+                if (rest != null) addAction(action(context, "I'm up", TapReceiver.FINISH))
+            }
+        }
+    }
+
+    /** One alarm was stopped and more are coming: says when, and offers to cancel them. */
+    fun between(context: Context, rest: Stretch) {
+        val words = context.wording()
+        val next = rest.first.at
+        val text = if (rest.count == 1) "It is the last one" else "${rest.count} left until ${words.clock(rest.last.at)}"
+        post(context, BETWEEN_ID, BETWEEN) {
+            setContentTitle("Next alarm at ${words.clock(next)}")
+            setContentText(text)
+            setVisibility(Notification.VISIBILITY_PUBLIC)
+            setShowWhen(false)
+            setTimeoutAfter(Duration.between(Time.now(), next).toMillis().coerceAtLeast(1))
+            addAction(action(context, "I'm up", TapReceiver.FINISH))
+        }
+    }
+
+    fun clearBetween(context: Context) = context.notifications.cancel(BETWEEN_ID)
+
+    /** Tomorrow's alarms were switched off hours ago. Asks whether that still stands. */
+    fun evening(context: Context, book: Book) {
+        val now = Time.now()
+        val zone = ZoneId.systemDefault()
+        val look = book.look(now, zone)
+        val left = look.left ?: return
+        if (look.on) return
+        val words = context.wording()
+        val times = "${words.range(left.first.at, left.last.at)}, ${words.alarms(left.count)}"
+        val day = words.dayInSentence(left.first.at, now)
+        post(context, EVENING_ID, EVENING) {
+            setContentTitle(if (day == "tomorrow") "Tomorrow's alarms are off" else "The alarms $day are off")
+            setContentText("$times. ${book.face(now, zone, words).back}.")
+            setAutoCancel(true)
+            addAction(action(context, "Turn on", TapReceiver.SWITCH_ON))
+            addAction(action(context, "Leave off", TapReceiver.LEAVE_OFF))
+        }
+    }
+
+    fun clearEvening(context: Context) = context.notifications.cancel(EVENING_ID)
+
+    /** The last alarm of the morning rang until it gave up. */
+    fun unanswered(context: Context, alarm: Occurrence) {
+        val minutes = alarm.set.ringMinutes
+        post(context, UNANSWERED_ID, BETWEEN) {
+            setContentTitle("Nobody stopped the ${context.wording().clock(alarm.at)} alarm")
+            setContentText("It rang for ${if (minutes == 1) "a minute" else "$minutes minutes"}. Nothing else is set after it.")
+            setAutoCancel(true)
+        }
+    }
+
+    /** The app has just been replaced by a newer version of itself. */
+    fun updated(context: Context) = post(context, UPDATE_ID, UPDATES) {
+        setContentTitle("Updated to ${BuildConfig.VERSION_NAME}")
+        setContentText(BuildConfig.NOTES)
+        setStyle(Notification.BigTextStyle().bigText(BuildConfig.NOTES))
+        setAutoCancel(true)
+    }
+
+    /** A new version is here, but Android has not been told yet that the app may install it. */
+    fun updateWaiting(context: Context, version: String) = post(context, UPDATE_ID, UPDATES) {
+        setContentTitle("Version $version is ready")
+        setContentText("Open the app to install it")
+        setOnlyAlertOnce(true)
+        setAutoCancel(true)
+    }
+
+    /** Android wants to hear it from the person holding the phone. Tapping this brings up [question]. */
+    fun updateAsks(context: Context, version: String, question: Intent) = post(context, UPDATE_ID, UPDATES) {
+        setContentTitle("Version $version is ready")
+        setContentText("Tap to install it")
+        setAutoCancel(true)
+        setContentIntent(
+            PendingIntent.getActivity(
+                context, UPDATE_ID, question, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+    }
+
+    private fun post(context: Context, id: Int, channel: String, fill: Notification.Builder.() -> Unit) =
+        context.notifications.notify(id, build(context, channel, fill))
+
+    private fun build(context: Context, channel: String, fill: Notification.Builder.() -> Unit): Notification =
+        Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_logo)
+            .setColor(Alarms.of(context).palette().lit)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            .apply(fill)
+            .build()
+
+    private fun action(context: Context, label: String, action: String): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_logo), label, tap(context, action))
+            .build()
+}
+
+/** A tap that reaches [TapReceiver]. */
+internal fun tap(context: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
+    context, 0, Intent(context, TapReceiver::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+)
+
+private val Context.notifications: NotificationManager get() = getSystemService(NotificationManager::class.java)

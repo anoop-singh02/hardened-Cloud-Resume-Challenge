@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Alarm Switch</string>
+    <string name="widget_name">Alarm switch</string>
+    <string name="widget_description">Turns all your alarms on or off with one tap</string>
+    <string name="tile_name">Alarms</string>
+    <string name="pick_sound">Alarm sound</string>
+</resources>

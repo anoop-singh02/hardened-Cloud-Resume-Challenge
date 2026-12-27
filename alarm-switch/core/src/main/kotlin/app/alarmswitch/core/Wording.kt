@@ -1,0 +1,200 @@
+package app.alarmswitch.core
+
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+/** Puts times, days and counts into the words shown in the app and on the widget. */
+class Wording(
+    private val zone: ZoneId,
+    private val use24h: Boolean,
+    /** How a date further away than a week is written, for example "Mon, Jan 5". */
+    datePattern: String = "EEE, MMM d",
+) {
+    private val date = DateTimeFormatter.ofPattern(datePattern, Locale.ENGLISH)
+    private val digits = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm", Locale.ENGLISH)
+
+    /** "6:00" or "06:00". */
+    fun digits(minute: Int): String = digits.format(LocalTime.of(minute / 60 % 24, minute % 60))
+
+    fun digits(at: Instant): String = digits(minuteOf(at))
+
+    /** "AM", "PM", or nothing on a 24-hour clock. */
+    fun half(minute: Int): String = if (use24h) "" else if (minute / 60 % 24 < 12) "AM" else "PM"
+
+    fun half(at: Instant): String = half(minuteOf(at))
+
+    /** "6:00 AM" or "06:00". */
+    fun clock(minute: Int): String = "${digits(minute)} ${half(minute)}".trim()
+
+    fun clock(at: Instant): String = clock(minuteOf(at))
+
+    /** "6:00 to 8:00 AM", "11:30 PM to 12:30 AM", or one time when both are the same. */
+    fun range(from: Int, to: Int): String = when {
+        from == to -> clock(from)
+        half(from) == half(to) -> "${digits(from)} to ${clock(to)}"
+        else -> "${clock(from)} to ${clock(to)}"
+    }
+
+    fun range(from: Instant, to: Instant): String = range(minuteOf(from), minuteOf(to))
+
+    /** "Today", "Tomorrow", "Monday", or "Mon, Jan 5" from a week away. */
+    fun day(on: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, on)) {
+        0L -> "Today"
+        1L -> "Tomorrow"
+        in 2L..6L -> on.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        else -> date.format(on)
+    }
+
+    fun day(at: Instant, now: Instant): String = day(at.atZone(zone).toLocalDate(), now.atZone(zone).toLocalDate())
+
+    /** [day] in the middle of a sentence: "today", "tomorrow", "Monday". */
+    fun dayInSentence(at: Instant, now: Instant): String = midSentence(day(at, now))
+
+    fun dayInSentence(on: LocalDate, today: LocalDate): String = midSentence(day(on, today))
+
+    private fun midSentence(day: String) = if (day == "Today" || day == "Tomorrow") day.lowercase() else day
+
+    fun shortDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+
+    /** "7 h 42 min", "5 min", "3 days 4 h". */
+    fun span(from: Instant, to: Instant): String {
+        // Round up, so an alarm 90 seconds away is "2 min" and never "0 min".
+        val minutes = (Duration.between(from, to).seconds + 59).coerceAtLeast(60) / 60
+        val days = minutes / MINUTES_PER_DAY
+        val hours = minutes / 60 % 24
+        return when {
+            days > 0 && hours > 0 -> "${plural(days, "day")} $hours h"
+            days > 0 -> plural(days, "day")
+            hours > 0 && minutes % 60 > 0 -> "$hours h ${minutes % 60} min"
+            hours > 0 -> "$hours h"
+            else -> "$minutes min"
+        }
+    }
+
+    fun alarms(count: Int): String = plural(count.toLong(), "alarm")
+
+    private fun plural(count: Long, thing: String) = if (count == 1L) "1 $thing" else "$count ${thing}s"
+
+    fun gap(minutes: Int): String = if (minutes == 1) "every minute" else "every $minutes min"
+
+    /** "Weekdays", "Every day", "Mon, Wed, Fri" or, for a set that rings once, "Once, tomorrow". */
+    fun days(set: AlarmSet, now: Instant): String {
+        if (!set.repeats) {
+            val on = set.onceOn ?: return "Once"
+            return "Once, ${dayInSentence(on, now.atZone(zone).toLocalDate())}"
+        }
+        return when (set.days) {
+            DayOfWeek.entries.toSet() -> "Every day"
+            WEEKDAYS -> "Weekdays"
+            WEEKENDS -> "Weekends"
+            else -> set.days.sorted().joinToString(", ") { it.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) }
+        }
+    }
+
+    private fun minuteOf(at: Instant): Int = at.atZone(zone).run { hour * 60 + minute }
+
+    companion object {
+        val WEEKENDS: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+        val WEEKDAYS: Set<DayOfWeek> = DayOfWeek.entries.toSet() - WEEKENDS
+    }
+}
+
+/** One step of the staircase: one alarm, as tall as it is loud. */
+data class Step(val loudness: Int, val state: State) {
+    enum class State { RINGS, OFF, PASSED }
+}
+
+/** The words and steps shown next to the switch, the same in the app and on the widget. */
+data class Face(
+    val why: Why,
+    /** "Tomorrow" */
+    val day: String,
+    /** "6:00" */
+    val digits: String,
+    /** "AM", or empty on a 24-hour clock */
+    val half: String,
+    /** "to 8:00 AM" or, for a single alarm, empty */
+    val until: String,
+    /** "25 alarms" or, once some have gone off, "16 left" */
+    val count: String,
+    /** When on: how long until the next one, such as "8 h 50 min" */
+    val wait: String,
+    /** When off: what happens next, such as "Back on Friday at 6:00 AM" */
+    val back: String,
+    val steps: List<Step>,
+) {
+    val on: Boolean get() = why == Why.ON
+
+    /** "tomorrow" or "Monday", for the middle of a sentence. */
+    val dayInSentence: String get() = if (day == "Today" || day == "Tomorrow") day.lowercase() else day
+
+    /** What the switch is for, read aloud by screen readers. */
+    val spoken: String get() = if (why == Why.SETS_OFF) "All alarms" else "Alarms for $dayInSentence"
+
+    /** The two lines on the one-row widget: "6:00 to 8:00 AM" over "Tomorrow, 25 alarms". */
+    val headline: String
+        get() = when (why) {
+            Why.ON -> if (until.isEmpty()) "$digits $half".trim() else untilFrom()
+            Why.SKIPPED -> "Off $dayInSentence"
+            Why.PAUSED -> "Alarms off"
+            Why.SETS_OFF, Why.EMPTY -> day
+        }
+
+    val detail: String
+        get() = when (why) {
+            Why.ON -> "$day, $count"
+            // The headline has already said "off".
+            Why.PAUSED -> back.removePrefix("Off ").replaceFirstChar { it.uppercase() }
+            else -> back
+        }
+
+    // "6:00 to 8:00 AM" says AM once, but "11:30 PM to 12:30 AM" needs both.
+    private fun untilFrom() = if (half.isEmpty() || until.endsWith(half)) "$digits $until" else "$digits $half $until"
+}
+
+fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
+    val look = look(now, zone)
+    val left = look.left ?: return Face(
+        why = look.why,
+        day = if (look.why == Why.EMPTY) "No alarms yet" else "All sets are off",
+        digits = "", half = "", until = "", count = "", wait = "",
+        back = if (look.why == Why.EMPTY) "Tap to set them up" else "Switch on to use them all",
+        steps = emptyList(),
+    )
+    val first = left.first.at
+    val last = left.last.at
+    return Face(
+        why = look.why,
+        day = words.day(first, now),
+        digits = words.digits(first),
+        half = words.half(first),
+        until = if (left.count > 1) "to ${words.clock(last)}" else "",
+        count = if (left.count < look.stretch!!.count) "${left.count} left" else words.alarms(left.count),
+        wait = if (look.on) words.span(now, first) else "",
+        back = when {
+            look.on -> ""
+            look.backOn != null ->
+                "Back on ${words.dayInSentence(look.backOn.at, now)} at ${words.clock(look.backOn.at)}"
+            look.why == Why.PAUSED -> "Off until you switch them on"
+            else -> "Nothing else is set after this"
+        },
+        steps = look.stretch.alarms.distinctBy { it.at }.map {
+            Step(
+                it.slot.loudness,
+                when {
+                    it.at <= now -> Step.State.PASSED
+                    isOff(it) -> Step.State.OFF
+                    else -> Step.State.RINGS
+                },
+            )
+        },
+    )
+}

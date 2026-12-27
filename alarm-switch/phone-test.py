@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Uses the app on a real Android the way its owner does.
+
+It sets the alarms, flips the switch on the home screen, restarts the locked phone, lets the
+six o'clock alarm ring over the lock screen, and lets the app update itself.
+
+    phone-test.py THIS NEXT
+
+THIS and NEXT are folders made by "gradlew :app:publication -Pupdates=http://10.0.2.2:8123/", the
+second from a higher version. One emulator has to be running. Screenshots go to phone-test/.
+"""
+
+import functools
+import http.server
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import threading
+import time
+import xml.etree.ElementTree as ElementTree
+
+APP = "app.alarmswitch"
+PIN = "1234"
+DAY = 24 * 60 * 60
+SHOTS = pathlib.Path("phone-test")
+# How much longer than usual to wait. An emulator without hardware support needs about 10.
+PATIENCE = float(os.environ.get("PATIENCE", 1))
+
+
+def adb(*args, wait=60, raw=False):
+    result = subprocess.run(["adb", *args], capture_output=True, timeout=wait * PATIENCE)
+    return result.stdout if raw else result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+
+
+def shell(command, wait=60):
+    return adb("shell", command, wait=wait).strip()
+
+
+def until(what, check, seconds=30, pause=1.0):
+    """Waits for [check] to return something, and returns that."""
+    end = time.monotonic() + seconds * PATIENCE
+    while True:
+        try:
+            found = check()
+        except (subprocess.TimeoutExpired, ElementTree.ParseError):
+            found = None
+        if found:
+            return found
+        if time.monotonic() > end:
+            shot("failed")
+            raise SystemExit(f"FAILED: {what}")
+        time.sleep(pause)
+
+
+def say(text):
+    print(f"ok  {text}", flush=True)
+
+
+def shot(name):
+    SHOTS.mkdir(exist_ok=True)
+    (SHOTS / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True))
+
+
+# The screen
+
+
+def nodes():
+    text = shell("uiautomator dump /data/local/tmp/screen.xml >/dev/null 2>&1; cat /data/local/tmp/screen.xml; rm -f /data/local/tmp/screen.xml")
+    return list(ElementTree.fromstring(text[text.index("<"):]).iter("node")) if "<node" in text else []
+
+
+def words(node):
+    return node.get("text") or node.get("content-desc") or ""
+
+
+def find(pattern):
+    return next((node for node in nodes() if re.fullmatch(pattern, words(node))), None)
+
+
+def tap(pattern, scroll=False):
+    def look():
+        node = find(pattern)
+        if node is None and scroll:
+            shell("input swipe 200 900 200 500 400")
+        return node
+
+    left, top, right, bottom = map(int, re.findall(r"\d+", until(f"'{pattern}' on the screen", look).get("bounds")))
+    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+
+
+def on_top():
+    return shell("dumpsys activity activities | grep -m1 topResumedActivity")
+
+
+# The clock
+
+
+def now():
+    return int(shell("date +%s"))
+
+
+def travel(weekday, hour, minute, second=0):
+    """Moves the phone's clock forward to the next such moment. Monday is 0."""
+    today = now()
+    moment = today - today % DAY + hour * 3600 + minute * 60 + second
+    # The first of January 1970 was a Thursday.
+    moment += (weekday - (moment // DAY + 3)) % 7 * DAY
+    if moment <= today:
+        moment += 7 * DAY
+    shell(f"cmd alarm set-time {moment * 1000}")
+    until("the clock to change", lambda: abs(now() - moment) < 60)
+    return moment
+
+
+def rings():
+    """When Android will ring this app's alarms, in seconds."""
+    found = re.findall(r"origWhen (\d+) [^\n]*" + APP + r"\}\n\s*tag=\S*" + APP + r"\.RING", shell("dumpsys alarm"))
+    return sorted(int(when) // 1000 for when in found)
+
+
+def first_ring(moment, what):
+    until(what, lambda: rings()[:1] == [moment])
+    say(what)
+
+
+# The sound
+
+
+def sounding():
+    """Whether the app is playing something as an alarm, as Android's own audio system has it."""
+    players = [line for line in shell("dumpsys audio").splitlines() if "AudioPlaybackConfiguration" in line]
+    return any("state:started" in line and "USAGE_ALARM" in line for line in players)
+
+
+def alarm_volume():
+    text = shell("cmd media_session volume --stream 4 --get")
+    level, top = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", text).groups()
+    return int(level), int(top)
+
+
+# The test
+
+
+def prepare():
+    adb("wait-for-device", wait=120)
+    until("Android to start", lambda: shell("getprop sys.boot_completed") == "1", 300, 3)
+    adb("root")
+    adb("wait-for-device")
+    shell("settings put global auto_time 0; settings put global auto_time_zone 0; setprop persist.sys.timezone GMT")
+    shell("settings put system screen_off_timeout 600000; settings put global hide_error_dialogs 1")
+    shell("wm dismiss-keyguard; input keyevent KEYCODE_WAKEUP")
+    say(f"Android {shell('getprop ro.build.version.release')} is running")
+
+
+def set_the_alarms(apk):
+    adb("uninstall", APP)
+    until("the app to install", lambda: "Success" in adb("install", str(apk), wait=120), 1)
+    shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
+    travel(6, 21, 10)
+    shell(f"am start -W -n {APP}/.ui.MainActivity")
+    until("the first screen", lambda: find("When do you wake up\\?"), 60)
+    shot("1-first-screen")
+    tap("Turn on 25 alarms")
+    until("the main screen", lambda: find("Tomorrow"))
+    shot("2-main-screen")
+    monday = now() // DAY * DAY + DAY + 6 * 3600
+    first_ring(monday, "25 alarms are set, from Monday at six")
+    assert rings()[:3] == [monday, monday + 300, monday + 600]
+    return monday
+
+
+def flip_the_widget(monday):
+    tap("Add widget", scroll=True)
+    tap("Add to home screen|Add automatically|Add")
+    shell("input keyevent KEYCODE_HOME")
+    until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
+    shot("3-widget-on")
+    tap("Alarms for tomorrow")
+    first_ring(monday + DAY, "the widget switched Monday off, and left Tuesday alone")
+    until("the widget to say so", lambda: find("Off tomorrow"))
+    shot("4-widget-off")
+    tap("Alarms for tomorrow")
+    first_ring(monday, "the widget switched Monday back on")
+
+
+def ring_on_a_restarted_locked_phone(monday):
+    shell(f"locksettings set-pin {PIN}")
+    shell("sync")
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device", wait=300)
+    until("Android to start again", lambda: shell("getprop sys.boot_completed") == "1", 300, 3)
+    adb("root")
+    adb("wait-for-device")
+    travel(6, 23, 0) if now() < monday - DAY else None
+    assert "RUNNING_LOCKED" in shell("dumpsys activity users | grep -m1 -o RUNNING_LOCKED"), "the phone is not locked"
+    first_ring(monday, "after a restart, before the PIN is entered, the alarms are set again")
+
+    volume, loudest = alarm_volume()
+    shell("cmd media_session volume --stream 4 --set 3")
+    shell("input keyevent KEYCODE_SLEEP")
+    travel(0, 5, 59, 40)
+    until("the six o'clock alarm", lambda: "RingActivity" in on_top(), 60)
+    until("its sound", sounding)
+    assert alarm_volume() == (loudest, loudest), f"the alarm volume is {alarm_volume()}"
+    say("at six it rings over the lock screen, at full alarm volume")
+    time.sleep(8)
+    shot("5-ringing")
+    # The screen brightens for twenty seconds. Until it is still, its buttons cannot be looked up.
+    tap("Stop")
+    until("silence", lambda: not sounding())
+    assert alarm_volume() == (3, loudest), f"the alarm volume is {alarm_volume()}"
+    first_ring(monday + 300, "Stop silences it, puts the volume back and leaves 6:05 alone")
+    shot("6-stopped")
+    shell(f"cmd media_session volume --stream 4 --set {volume}")
+
+
+def update_itself(folder, monday):
+    newer = json.loads((folder / "latest.json").read_text())
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("", 8123), functools.partial(Quiet, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def version():
+        return int(re.search(r"versionCode=(\d+)", shell(f"dumpsys package {APP}")).group(1))
+
+    def look_for_updates():
+        shell(f"cmd jobscheduler run -f {APP} 1")
+
+    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input text {PIN}; input keyevent KEYCODE_ENTER")
+    until("the phone to unlock", lambda: "RUNNING_UNLOCKED" in shell("dumpsys activity users"))
+    shell("input keyevent KEYCODE_HOME")
+    shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+
+    before = version()
+    look_for_updates()
+    time.sleep(15 * PATIENCE)
+    assert version() == before, "it updated itself between two alarms"
+    say("it does not update itself between two alarms")
+
+    travel(0, 9, 0)
+    look_for_updates()
+    until("the new version", lambda: version() == newer["code"], 90, 3)
+    say(f"at nine it updates itself to {newer['name']}, without a question")
+    first_ring(monday + DAY, "after the update, Tuesday's alarms are still set")
+    until("a note about the update", lambda: f"Updated to {newer['name']}" in shell("dumpsys notification --noredact"))
+    shell("cmd statusbar expand-notifications")
+    time.sleep(3)
+    shot("7-updated")
+    server.shutdown()
+
+
+def main():
+    this, newer = map(pathlib.Path, sys.argv[1:3])
+    prepare()
+    monday = set_the_alarms(this / "alarm-switch.apk")
+    flip_the_widget(monday)
+    ring_on_a_restarted_locked_phone(monday)
+    update_itself(newer, monday)
+    crashes = [line for line in shell("logcat -d -b crash").splitlines() if f"Process: {APP}" in line]
+    assert not crashes, "the app crashed:\n" + shell("logcat -d -b crash")
+    say("nothing crashed")
+
+
+if __name__ == "__main__":
+    main()
