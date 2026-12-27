@@ -65,7 +65,6 @@ def fail(what):
     clues = [
         lambda: shot("failed"),
         lambda: print("On top:", on_top()),
-        lambda: print("On the screen:", [words(node) for node in nodes() if words(node)]),
         lambda: print("Set to ring:", rings(), "and the phone's time is", now()),
         lambda: print("Alarm volume:", alarm_volume()),
         lambda: print(shell("logcat -d -b crash -t 60")),
@@ -84,8 +83,10 @@ def say(text):
 
 
 def shot(name):
+    """Keeps a picture of the screen, and puts the words on it in the log."""
     SHOTS.mkdir(exist_ok=True)
     (SHOTS / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True))
+    print(f"    {name}:", " | ".join(words(node) for node in nodes() if words(node)), flush=True)
 
 
 # The screen
@@ -116,7 +117,7 @@ def tap(pattern, scroll=False):
 
 
 def on_top():
-    return shell("dumpsys activity activities | grep -m1 topResumedActivity")
+    return shell("dumpsys activity activities | grep topResumedActivity")
 
 
 # The clock
@@ -140,9 +141,9 @@ def travel(weekday, hour, minute, second=0):
 
 
 def rings():
-    """When Android will ring this app's alarms, in seconds."""
+    """When Android will ring this app's alarms, in seconds. It lists the next one twice."""
     found = re.findall(r"origWhen (\d+) [^\n]*" + APP + r"\}\n\s*tag=\S*" + APP + r"\.RING", shell("dumpsys alarm"))
-    return sorted(int(when) // 1000 for when in found)
+    return sorted({int(when) // 1000 for when in found})
 
 
 def first_ring(moment, what):
