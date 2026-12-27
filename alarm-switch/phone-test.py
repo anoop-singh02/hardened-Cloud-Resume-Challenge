@@ -190,9 +190,12 @@ def sounding():
 
 
 def silenced():
-    """What Android 17 kept the app from doing with sound. It does that without telling the app."""
-    lines = (shell("dumpsys audio") + "\n" + shell("logcat -d")).splitlines()
-    return [line.strip() for line in lines if "AudioHardening" in line and APP in line]
+    """What Android 17 kept the app from doing with sound. It does that without telling the app.
+
+    Lines with "would be" are about apps that these rules do not apply to yet.
+    """
+    held_back = [line.strip() for line in shell("dumpsys audio").splitlines() if "AudioHardening" in line and APP in line and "would be" not in line]
+    return held_back + [player for player in players() if "mutedState:none" not in player]
 
 
 def alarm_volume():
@@ -248,6 +251,20 @@ def flip_the_widget(monday):
     first_ring(monday, "the widget switched Monday back on")
 
 
+def flip_the_tile(monday):
+    tile = f"{APP}/.SwitchTile"
+    shell(f"cmd statusbar add-tile {tile}")
+    until("the tile in Quick Settings", lambda: APP in shell("settings get secure sysui_qs_tiles"))
+    shell("cmd statusbar expand-settings")
+    time.sleep(4)
+    shell(f"cmd statusbar click-tile {tile}")
+    first_ring(monday + DAY, "the tile in Quick Settings switches Monday off")
+    shot("5-tile-off")
+    shell(f"cmd statusbar click-tile {tile}")
+    first_ring(monday, "and back on")
+    shell("cmd statusbar collapse")
+
+
 def ring_on_a_restarted_locked_phone(monday):
     shell(f"locksettings set-pin {PIN}")
     shell("sync")
@@ -271,14 +288,13 @@ def ring_on_a_restarted_locked_phone(monday):
     make_sure("the alarm volume is all the way up", alarm_volume() == (loudest, loudest))
     say("at six it rings over the lock screen, at full alarm volume")
     time.sleep(8)
-    shot("5-ringing")
-    print("   ", *players(), sep="\n    ", flush=True)
+    shot("6-ringing")
     make_sure(f"Android lets the sound through: {silenced()}", not silenced())
     tap("Stop")
     until("silence", lambda: not sounding())
     until("the alarm volume to go back", lambda: alarm_volume() == (3, loudest))
     first_ring(monday + 300, "Stop silences it, puts the volume back and leaves 6:05 alone")
-    shot("6-stopped")
+    shot("7-stopped")
     shell(f"cmd media_session volume --stream 4 --set {volume}")
 
 
@@ -323,8 +339,12 @@ def update_itself(folder, monday):
     until("a note about the update", lambda: f"Updated to {newer['name']}" in shell("dumpsys notification --noredact"))
     shell("cmd statusbar expand-notifications")
     time.sleep(3)
-    shot("7-updated")
+    shot("8-updated")
     server.shutdown()
+
+
+def no_crashes():
+    make_sure("the app never crashes", f"Process: {APP}" not in shell("logcat -d -b crash"))
 
 
 def main():
@@ -332,9 +352,12 @@ def main():
     prepare()
     monday = set_the_alarms(this / "alarm-switch.apk")
     flip_the_widget(monday)
+    flip_the_tile(monday)
+    # Restarting the phone empties its log.
+    no_crashes()
     ring_on_a_restarted_locked_phone(monday)
     update_itself(newer, monday)
-    make_sure("the app never crashed", f"Process: {APP}" not in shell("logcat -d -b crash"))
+    no_crashes()
     say("nothing crashed")
 
 
