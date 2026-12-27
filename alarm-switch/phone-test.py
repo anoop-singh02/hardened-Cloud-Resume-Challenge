@@ -259,8 +259,12 @@ def update_itself(folder, monday):
     def look_for_updates():
         shell(f"cmd jobscheduler run -f {APP} 1")
 
-    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input text {PIN}; input keyevent KEYCODE_ENTER")
-    until("the phone to unlock", lambda: "RUNNING_UNLOCKED" in shell("dumpsys activity users"))
+    def unlocked():
+        # The PIN pad takes a moment to appear, and misses what is typed before that.
+        shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; sleep 3; input text {PIN}; input keyevent KEYCODE_ENTER; sleep 3")
+        return "RUNNING_UNLOCKED" in shell("dumpsys activity users")
+
+    until("the phone to unlock", unlocked)
     shell("input keyevent KEYCODE_HOME")
     shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
 
