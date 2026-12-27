@@ -2,7 +2,8 @@
 """Uses the app on a real Android the way its owner does.
 
 It sets the alarms, flips the switch on the home screen, restarts the locked phone, lets the
-six o'clock alarm ring over the lock screen, and lets the app update itself.
+six o'clock alarm ring over the lock screen, sleeps through the next one, lets the app update
+itself and wakes up to the new version the morning after.
 
     phone-test.py THIS NEXT
 
@@ -110,7 +111,8 @@ def find(pattern):
     return next((node for node in nodes() if re.fullmatch(pattern, words(node))), None)
 
 
-def tap(pattern, scroll=False):
+def tap(pattern, scroll=False, hold=0):
+    """Taps what says [pattern], or keeps a finger on it for [hold] milliseconds."""
     def look():
         node = find(pattern)
         if node is None and scroll:
@@ -118,7 +120,8 @@ def tap(pattern, scroll=False):
         return node
 
     left, top, right, bottom = edges(until(f"'{pattern}' on the screen", look))
-    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+    x, y = (left + right) // 2, (top + bottom) // 2
+    shell(f"input swipe {x} {y} {x} {y} {hold}" if hold else f"input tap {x} {y}")
 
 
 def edges(node):
@@ -174,6 +177,11 @@ def rings():
 def first_ring(moment, what):
     until(what, lambda: rings()[:1] == [moment])
     say(what)
+
+
+def ringing_notices():
+    """The numbers of the app's notifications for an alarm that is going off."""
+    return set(re.findall(rf"NotificationRecord\([^\n]*pkg={APP} [^\n]* id=(\d+) [^\n]*channel=ringing ", shell("dumpsys notification --noredact")))
 
 
 # The sound
@@ -279,7 +287,7 @@ def ring_on_a_restarted_locked_phone(monday):
     make_sure("the phone is still locked", "RUNNING_LOCKED" in shell("dumpsys activity users"))
     first_ring(monday, "after a restart, before the PIN is entered, the alarms are set again")
 
-    volume, loudest = alarm_volume()
+    _, loudest = alarm_volume()
     shell("cmd media_session volume --stream 4 --set 3")
     shell("input keyevent KEYCODE_SLEEP")
     travel(0, 5, 59, 40)
@@ -295,7 +303,20 @@ def ring_on_a_restarted_locked_phone(monday):
     until("the alarm volume to go back", lambda: alarm_volume() == (3, loudest))
     first_ring(monday + 300, "Stop silences it, puts the volume back and leaves 6:05 alone")
     shot("7-stopped")
-    shell(f"cmd media_session volume --stream 4 --set {volume}")
+
+
+def sleep_through_one(monday):
+    travel(0, 6, 4, 50)
+    until("the next alarm", lambda: find("6:05 AM alarm") is not None and sounding(), 60)
+    travel(0, 6, 9, 50)
+    until("the one after it, with nobody having stopped the first", lambda: find("6:10 AM alarm"), 60)
+    make_sure("only one of them sounds", len(players()) == 1)
+    make_sure(f"only one of them has a notification: {ringing_notices()}", len(ringing_notices()) == 1)
+    shot("8-second-one")
+    tap("Stop")
+    until("silence", lambda: not sounding())
+    until("the alarm volume to go back", lambda: alarm_volume()[0] == 3)
+    first_ring(monday + 900, "an alarm nobody stops makes way for the next, and one Stop silences both")
 
 
 def update_itself(folder, monday):
@@ -339,8 +360,20 @@ def update_itself(folder, monday):
     until("a note about the update", lambda: f"Updated to {newer['name']}" in shell("dumpsys notification --noredact"))
     shell("cmd statusbar expand-notifications")
     time.sleep(3)
-    shot("8-updated")
+    shot("9-updated")
+    shell("cmd statusbar collapse")
     server.shutdown()
+
+
+def wake_up_to_the_new_version(monday):
+    shell("input keyevent KEYCODE_SLEEP")
+    travel(1, 5, 59, 40)
+    until("Tuesday's first alarm", lambda: "RingActivity" in on_top() and sounding(), 60)
+    say("the morning after, the new version rings")
+    tap("I'm up", hold=1500)
+    until("silence", lambda: not sounding())
+    first_ring(monday + 2 * DAY, "\"I'm up\" ends that morning, and Wednesday is next")
+    shot("10-up")
 
 
 def no_crashes():
@@ -356,7 +389,9 @@ def main():
     # Restarting the phone empties its log.
     no_crashes()
     ring_on_a_restarted_locked_phone(monday)
+    sleep_through_one(monday)
     update_itself(newer, monday)
+    wake_up_to_the_new_version(monday)
     no_crashes()
     say("nothing crashed")
 
