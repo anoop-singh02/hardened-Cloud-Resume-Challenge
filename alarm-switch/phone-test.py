@@ -10,12 +10,14 @@ THIS and NEXT are folders made by "gradlew :app:publication -Pupdates=http://10.
 second from a higher version. One emulator has to be running. Screenshots go to phone-test/.
 """
 
+import collections
 import functools
 import http.server
 import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -24,6 +26,8 @@ import xml.etree.ElementTree as ElementTree
 
 APP = "app.alarmswitch"
 PIN = "1234"
+# What covers most of the widget while the alarms are on, and while they are off.
+LIT, DARK = "a2f0d9", "11252a"
 DAY = 24 * 60 * 60
 SHOTS = pathlib.Path("phone-test")
 # How much longer than usual to wait. An emulator without hardware support needs about 10.
@@ -68,7 +72,8 @@ def fail(what):
         lambda: print("Set to ring:", rings(), "and the phone's time is", now()),
         lambda: print("Alarm volume:", alarm_volume()),
         lambda: print(shell("logcat -d -b crash -t 60")),
-        lambda: print(shell("logcat -d -t 4000 | grep -iE 'alarmswitch|ActivityTaskManager|JobScheduler|PackageInstaller' | tail -80")),
+        lambda: print("Playing:", *players(), sep="\n    "),
+        lambda: print(shell("logcat -d | grep -iE 'alarmswitch|PackageInstaller' | grep -vE ' (AppOps|artd|adbd) *:' | tail -120")),
     ]
     for clue in clues:
         try:
@@ -112,8 +117,28 @@ def tap(pattern, scroll=False):
             shell("input swipe 200 900 200 500 400")
         return node
 
-    left, top, right, bottom = map(int, re.findall(r"\d+", until(f"'{pattern}' on the screen", look).get("bounds")))
+    left, top, right, bottom = edges(until(f"'{pattern}' on the screen", look))
     shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+
+
+def edges(node):
+    return map(int, re.findall(r"\d+", node.get("bounds")))
+
+
+def colours(node):
+    """What [node] is painted in, as RRGGBB, with whatever covers most of it first."""
+    picture = adb("exec-out", "screencap", raw=True)
+    width, height = struct.unpack_from("<II", picture)
+    pixels = picture[-4 * width * height:]
+    left, top, right, bottom = edges(node)
+    spots = (4 * (y * width + x) for y in range(top, bottom, 3) for x in range(left, right, 3))
+    return [colour for colour, _ in collections.Counter(pixels[at:at + 3].hex() for at in spots).most_common(6)]
+
+
+def painted(node, colour):
+    seen = colours(node)
+    print("    its colours:", *seen, flush=True)
+    return max(abs(a - b) for a, b in zip(bytes.fromhex(seen[0]), bytes.fromhex(colour))) < 6
 
 
 def on_top():
@@ -154,10 +179,20 @@ def first_ring(moment, what):
 # The sound
 
 
+def players():
+    """What is playing as an alarm, as Android's own audio system has it."""
+    lines = shell("dumpsys audio").splitlines()
+    return [line.strip() for line in lines if "AudioPlaybackConfiguration" in line and "state:started" in line and "USAGE_ALARM" in line]
+
+
 def sounding():
-    """Whether the app is playing something as an alarm, as Android's own audio system has it."""
-    players = [line for line in shell("dumpsys audio").splitlines() if "AudioPlaybackConfiguration" in line]
-    return any("state:started" in line and "USAGE_ALARM" in line for line in players)
+    return bool(players())
+
+
+def silenced():
+    """What Android 17 kept the app from doing with sound. It does that without telling the app."""
+    lines = (shell("dumpsys audio") + "\n" + shell("logcat -d")).splitlines()
+    return [line.strip() for line in lines if "AudioHardening" in line and APP in line]
 
 
 def alarm_volume():
@@ -203,10 +238,12 @@ def flip_the_widget(monday):
     shell("input keyevent KEYCODE_HOME")
     until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
     shot("3-widget-on")
+    make_sure("the widget is lit", painted(find("Alarm switch"), LIT))
     tap("Alarms for tomorrow")
     first_ring(monday + DAY, "the widget switched Monday off, and left Tuesday alone")
     until("the widget to say so", lambda: find("Off tomorrow"))
     shot("4-widget-off")
+    make_sure("the widget is dark", painted(find("Alarm switch"), DARK))
     tap("Alarms for tomorrow")
     first_ring(monday, "the widget switched Monday back on")
 
@@ -220,7 +257,8 @@ def ring_on_a_restarted_locked_phone(monday):
     until("Android to start again", lambda: shell("getprop sys.boot_completed") == "1", 300, 3)
     adb("root")
     adb("wait-for-device")
-    travel(6, 23, 0) if now() < monday - DAY else None
+    if now() < monday - DAY:
+        travel(6, 23, 0)
     make_sure("the phone is still locked", "RUNNING_LOCKED" in shell("dumpsys activity users"))
     first_ring(monday, "after a restart, before the PIN is entered, the alarms are set again")
 
@@ -234,7 +272,8 @@ def ring_on_a_restarted_locked_phone(monday):
     say("at six it rings over the lock screen, at full alarm volume")
     time.sleep(8)
     shot("5-ringing")
-    # The screen brightens for twenty seconds. Until it is still, its buttons cannot be looked up.
+    print("   ", *players(), sep="\n    ", flush=True)
+    make_sure(f"Android lets the sound through: {silenced()}", not silenced())
     tap("Stop")
     until("silence", lambda: not sounding())
     until("the alarm volume to go back", lambda: alarm_volume() == (3, loudest))
@@ -275,6 +314,8 @@ def update_itself(folder, monday):
     say("it does not update itself between two alarms")
 
     travel(0, 9, 0)
+    time.sleep(5)
+    make_sure("moving the clock past the morning's alarms rings none of them", not sounding())
     look_for_updates()
     until("the new version", lambda: version() == newer["code"], 90, 3)
     say(f"at nine it updates itself to {newer['name']}, without a question")
