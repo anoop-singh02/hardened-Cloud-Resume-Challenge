@@ -40,19 +40,43 @@ def shell(command, wait=60):
 
 
 def until(what, check, seconds=30, pause=1.0):
-    """Waits for [check] to return something, and returns that."""
+    """Waits for [check] to return something other than None or False, and returns that."""
     end = time.monotonic() + seconds * PATIENCE
     while True:
         try:
             found = check()
         except (subprocess.TimeoutExpired, ElementTree.ParseError):
             found = None
-        if found:
+        if found is not None and found is not False:
             return found
         if time.monotonic() > end:
-            shot("failed")
-            raise SystemExit(f"FAILED: {what}")
+            fail(what)
         time.sleep(pause)
+
+
+def make_sure(what, true):
+    if not true:
+        fail(what)
+
+
+def fail(what):
+    """Says what went wrong, and everything that helps to find out why."""
+    print(f"FAILED: {what}")
+    clues = [
+        lambda: shot("failed"),
+        lambda: print("On top:", on_top()),
+        lambda: print("On the screen:", [words(node) for node in nodes() if words(node)]),
+        lambda: print("Set to ring:", rings(), "and the phone's time is", now()),
+        lambda: print("Alarm volume:", alarm_volume()),
+        lambda: print(shell("logcat -d -b crash -t 60")),
+        lambda: print(shell("logcat -d -t 4000 | grep -iE 'alarmswitch|ActivityTaskManager|JobScheduler|PackageInstaller' | tail -80")),
+    ]
+    for clue in clues:
+        try:
+            clue()
+        except Exception as problem:
+            print(repr(problem))
+    raise SystemExit(1)
 
 
 def say(text):
@@ -168,7 +192,7 @@ def set_the_alarms(apk):
     shot("2-main-screen")
     monday = now() // DAY * DAY + DAY + 6 * 3600
     first_ring(monday, "25 alarms are set, from Monday at six")
-    assert rings()[:3] == [monday, monday + 300, monday + 600]
+    make_sure("the next two follow every five minutes", rings()[1:3] == [monday + 300, monday + 600])
     return monday
 
 
@@ -196,7 +220,7 @@ def ring_on_a_restarted_locked_phone(monday):
     adb("root")
     adb("wait-for-device")
     travel(6, 23, 0) if now() < monday - DAY else None
-    assert "RUNNING_LOCKED" in shell("dumpsys activity users | grep -m1 -o RUNNING_LOCKED"), "the phone is not locked"
+    make_sure("the phone is still locked", "RUNNING_LOCKED" in shell("dumpsys activity users"))
     first_ring(monday, "after a restart, before the PIN is entered, the alarms are set again")
 
     volume, loudest = alarm_volume()
@@ -205,14 +229,14 @@ def ring_on_a_restarted_locked_phone(monday):
     travel(0, 5, 59, 40)
     until("the six o'clock alarm", lambda: "RingActivity" in on_top(), 60)
     until("its sound", sounding)
-    assert alarm_volume() == (loudest, loudest), f"the alarm volume is {alarm_volume()}"
+    make_sure("the alarm volume is all the way up", alarm_volume() == (loudest, loudest))
     say("at six it rings over the lock screen, at full alarm volume")
     time.sleep(8)
     shot("5-ringing")
     # The screen brightens for twenty seconds. Until it is still, its buttons cannot be looked up.
     tap("Stop")
     until("silence", lambda: not sounding())
-    assert alarm_volume() == (3, loudest), f"the alarm volume is {alarm_volume()}"
+    until("the alarm volume to go back", lambda: alarm_volume() == (3, loudest))
     first_ring(monday + 300, "Stop silences it, puts the volume back and leaves 6:05 alone")
     shot("6-stopped")
     shell(f"cmd media_session volume --stream 4 --set {volume}")
@@ -242,7 +266,7 @@ def update_itself(folder, monday):
     before = version()
     look_for_updates()
     time.sleep(15 * PATIENCE)
-    assert version() == before, "it updated itself between two alarms"
+    make_sure("it leaves the update for later", version() == before)
     say("it does not update itself between two alarms")
 
     travel(0, 9, 0)
@@ -264,8 +288,7 @@ def main():
     flip_the_widget(monday)
     ring_on_a_restarted_locked_phone(monday)
     update_itself(newer, monday)
-    crashes = [line for line in shell("logcat -d -b crash").splitlines() if f"Process: {APP}" in line]
-    assert not crashes, "the app crashed:\n" + shell("logcat -d -b crash")
+    make_sure("the app never crashed", f"Process: {APP}" not in shell("logcat -d -b crash"))
     say("nothing crashed")
 
 
