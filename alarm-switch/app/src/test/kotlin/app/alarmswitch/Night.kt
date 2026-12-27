@@ -87,6 +87,17 @@ class Night(private val start: Instant) : ExternalResource() {
         return time
     }
 
+    /** Sets the phone's clock. Android then lets every alarm go off that it was moved past. */
+    @Suppress("DEPRECATION")
+    fun setClock(time: Instant) {
+        at(time)
+        val passed = clock.scheduledAlarms
+            .filter { it.alarmClockInfo != null && it.triggerAtMs <= time.toEpochMilli() }.sortedBy { it.triggerAtMs }
+        clock.scheduledAlarms.removeAll(passed.toSet())
+        passed.forEach { it.operation!!.deliver() }
+        event(Intent.ACTION_TIME_CHANGED)
+    }
+
     private fun PendingIntent.deliver() {
         send()
         settle()

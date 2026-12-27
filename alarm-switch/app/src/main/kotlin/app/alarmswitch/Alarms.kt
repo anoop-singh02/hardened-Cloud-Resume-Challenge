@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.UserManager
 import android.text.format.DateFormat
 import app.alarmswitch.core.Book
+import app.alarmswitch.core.EARLY
 import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Wording
@@ -58,6 +59,8 @@ class Alarms private constructor(private val app: Context) {
         val after = before.edit(now, zone).tidied(now, zone)
         state.value = after
         if (after != before) store.save(after)
+        // The clock was set back. What rang after this moment is still to come, and has to ring then.
+        if (memory.lastRang?.isAfter(now.plus(EARLY)) == true) memory.lastRang = null
         scheduler.apply(after.osPlan(now, zone, memory.lastRang))
         memory.plannedAt = now
 
@@ -71,7 +74,7 @@ class Alarms private constructor(private val app: Context) {
         background.launch { work() }
     }
 
-    /** Hands everything to Android again, after a restart, a clock change or an alarm. */
+    /** Hands everything to Android again. */
     fun sync() = change { _, _ -> this }
 
     /** The big switch. While an alarm is ringing, off means this morning, never tomorrow. */
@@ -98,8 +101,8 @@ class Alarms private constructor(private val app: Context) {
         change { now, zone -> finish(now, zone) }
     }
 
-    /** The phone has restarted. Android has forgotten every alarm, and one may have been due meanwhile. */
-    fun restarted() {
+    /** The phone restarted or its clock was moved, and an alarm may have been due meanwhile. */
+    fun catchUp() {
         val now = Time.now()
         val missed = memory.plannedAt?.let { state.value.missed(it, now, ZoneId.systemDefault()) }
         sync()

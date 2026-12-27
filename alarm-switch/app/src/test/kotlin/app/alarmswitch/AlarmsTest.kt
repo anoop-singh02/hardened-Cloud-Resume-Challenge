@@ -130,6 +130,36 @@ class AlarmsTest {
     }
 
     @Test
+    fun `moving the clock past the morning rings nothing, and tomorrow is as it was`() {
+        night.with(MORNING)
+        night.setClock(june(8, 9))
+        assertNull(RingService.ringing.value)
+        assertEquals(june(9, 6), night.nextRing())
+        assertEquals(june(9, 6), night.settle()?.at)
+    }
+
+    @Test
+    fun `an alarm the clock was moved just past rings once`() {
+        night.with(MORNING)
+        night.setClock(june(8, 6, 3))
+        assertEquals(june(8, 6), night.settle()?.at)
+        night.tap(TapReceiver.STOP)
+        assertEquals(june(8, 6, 5), night.nextRing())
+    }
+
+    @Test
+    fun `an alarm tried out by moving the clock still rings at its real time`() {
+        night.with(MORNING)
+        night.setClock(june(8, 6))
+        assertEquals(june(8, 6), night.settle()?.at)
+        night.tap(TapReceiver.STOP)
+        night.setClock(june(7, 21, 30))
+        assertNull(RingService.ringing.value)
+        assertEquals(june(8, 6), night.nextRing())
+        assertEquals(june(8, 6), night.settle()?.at)
+    }
+
+    @Test
     fun `after an update the alarms are still set, and it says what is new`() {
         night.with(MORNING)
         night.event(Intent.ACTION_MY_PACKAGE_REPLACED)

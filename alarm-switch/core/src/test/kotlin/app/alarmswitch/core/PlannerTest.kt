@@ -471,6 +471,8 @@ class OsPlanTest {
         assertNull(on.switchOff(at(MONDAY, 5), NEW_YORK).due(six, six, NEW_YORK))
         assertNull(on.save(morning.startingAt(hm(6, 30)), at(MONDAY, 5), NEW_YORK).due(six, six, NEW_YORK))
         assertNull(on.due(six, at(MONDAY, 6, 11), NEW_YORK))
+        assertNull(on.due(six, at(MONDAY, 5, 59), NEW_YORK))
+        assertEquals(six, on.due(six, six.minusMillis(900), NEW_YORK)?.at)
     }
 
     @Test

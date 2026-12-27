@@ -18,6 +18,9 @@ const val ALARMS_AHEAD = 60
 /** An alarm missed by up to this much, because the phone was restarting, still rings. */
 internal val STILL_WORTH_RINGING: Duration = Duration.ofMinutes(10)
 
+/** Android does not follow every small correction of the clock, so an alarm can come a little early. */
+val EARLY: Duration = Duration.ofSeconds(30)
+
 /** An alarm due this recently may still be on its way from Android to the app. */
 private val JUST_DUE: Duration = Duration.ofSeconds(2)
 
@@ -237,9 +240,13 @@ fun Book.eveningCheckAt(now: Instant, zone: ZoneId): Instant? {
     return check
 }
 
-/** The alarm Android was asked to ring at [at], unless it was switched off or is long past. */
+/**
+ * The alarm Android was asked to ring at [at], unless it was switched off, is long past or is still
+ * to come. That last one happens when the clock is moved: Android lets every alarm go off that it was
+ * moved past, and by the time one arrives, its place may have been given to one of tomorrow's.
+ */
 fun Book.due(at: Instant, now: Instant, zone: ZoneId): Occurrence? {
-    if (Duration.between(at, now) > STILL_WORTH_RINGING) return null
+    if (now > at.plus(STILL_WORTH_RINGING) || now < at.minus(EARLY)) return null
     return ringing(at.minusMillis(1), zone).firstOrNull()?.takeIf { it.at == at }
 }
 

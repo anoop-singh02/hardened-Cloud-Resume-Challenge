@@ -18,7 +18,8 @@ class ClockReceiver : BroadcastReceiver() {
                 Notices.evening(context, alarms.book.value)
                 alarms.sync()
             }
-            Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED -> alarms.restarted()
+            // Android forgets every alarm when it restarts.
+            Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED -> alarms.catchUp()
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 alarms.sync()
                 Notices.updated(context)
