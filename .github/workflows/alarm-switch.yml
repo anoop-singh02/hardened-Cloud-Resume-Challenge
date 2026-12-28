@@ -47,6 +47,10 @@ jobs:
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [time, touch, home]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -78,11 +82,11 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
-        run: python3 phone-test.py "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
+        run: python3 why.py "$RUNNER_TEMP/this" ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phone
+          name: phone-${{ matrix.part }}
           path: alarm-switch/phone-test
 
   publish:
