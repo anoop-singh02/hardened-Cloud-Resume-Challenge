@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [time, touch, home]
+        part: [home]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:

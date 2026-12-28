@@ -123,13 +123,23 @@ def second_tap_on_the_tile(name):
     shell("cmd statusbar collapse")
 
 
+def to_the_widget():
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    for _ in range(4):
+        time.sleep(3)
+        if p.find("Alarms for tomorrow"):
+            return
+        shell("input swipe 950 1500 150 1500 250")
+    p.fail("the widget on the home screen")
+
+
 def home_screen_starts_again(name, how):
     """The widget was off when the home screen was last seen. Then the app switched everything on."""
     shell(TAPS + "STOP")
     shell(TAPS + "SWITCH_ON")
     evening = p.travel(6, 21, 0)
     first = evening + 9 * 3600
-    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    to_the_widget()
     p.tap("Alarms for tomorrow")
     p.until("off", lambda: p.rings()[0] != first)
     time.sleep(3)
@@ -138,9 +148,10 @@ def home_screen_starts_again(name, how):
     shell(TAPS + "SWITCH_ON")
     p.until("on again", lambda: p.rings()[0] == first)
     how()
-    time.sleep(3)
+    time.sleep(5)
+    print("    before going home:", len([ring for ring in p.rings() if ring < first + p.DAY / 2]), "alarms tomorrow")
     shell("input keyevent KEYCODE_HOME")
-    time.sleep(10)
+    time.sleep(12)
     p.shot("why-6-home-screen-started-again")
     print(f"RESULT {name}: tomorrow is {'still on' if p.rings()[:1] == [first] else 'OFF, and nobody touched it'}", flush=True)
 
@@ -165,7 +176,9 @@ def main():
         attempt("second tap on the tile", second_tap_on_the_tile)
     if part == "home":
         attempt("home screen starts again, dark theme", lambda name: home_screen_starts_again(name, lambda: shell("cmd uimode night yes")))
+        attempt("home screen starts again, light theme", lambda name: home_screen_starts_again(name, lambda: shell("cmd uimode night no")))
         attempt("home screen starts again, killed", lambda name: home_screen_starts_again(name, lambda: shell(f"kill -9 $(pidof {launcher})")))
+        attempt("home screen starts again, larger text", lambda name: home_screen_starts_again(name, lambda: shell("settings put system font_scale 1.15")))
     print(shell("logcat -d -b crash -t 60"))
 
 
