@@ -127,7 +127,7 @@ def to_the_widget():
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
     for _ in range(4):
         time.sleep(3)
-        if p.find("Alarms for tomorrow"):
+        if p.find("Alarms for tomorrow") is not None:
             return
         shell("input swipe 950 1500 150 1500 250")
     p.fail("the widget on the home screen")
