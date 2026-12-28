@@ -1,0 +1,81 @@
+<!-- One row high: the times on the left, the switch on the right. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_plate"
+    android:backgroundTint="@color/lit"
+    android:clipToOutline="true"
+    android:theme="@style/Theme.AlarmSwitch.Widget">
+
+    <ImageView
+        android:id="@+id/stairs"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_preview_stairs" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="24dp"
+            android:paddingEnd="0dp">
+
+            <TextView
+                android:id="@+id/headline"
+                style="@style/WidgetText.Headline"
+                android:layout_width="match_parent"
+                android:layout_height="31dp"
+                android:autoSizeMaxTextSize="24sp"
+                android:autoSizeMinTextSize="15sp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:text="6:00 to 8:00 AM" />
+
+            <TextView
+                android:id="@+id/detail"
+                style="@style/WidgetText.Detail"
+                android:layout_width="match_parent"
+                android:layout_height="21dp"
+                android:autoSizeMaxTextSize="15sp"
+                android:autoSizeMinTextSize="11sp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:text="Tomorrow, 25 alarms" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="@null"
+            android:checked="true"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="20dp"
+            android:thumb="@drawable/switch_knob"
+            android:thumbTint="@color/lit"
+            android:track="@drawable/switch_track"
+            android:trackTint="@color/ink" />
+
+        <TextView
+            android:id="@+id/stop"
+            style="@style/WidgetText.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="20dp"
+            android:minWidth="92dp"
+            android:text="Stop"
+            android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>

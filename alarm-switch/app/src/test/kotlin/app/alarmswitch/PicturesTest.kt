@@ -1,0 +1,229 @@
+package app.alarmswitch
+
+import android.os.Looper
+import android.util.SizeF
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.WindowInsets
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
+import app.alarmswitch.core.AlarmSet
+import app.alarmswitch.core.Book
+import app.alarmswitch.core.Colour
+import app.alarmswitch.core.Palette
+import app.alarmswitch.core.Settings
+import app.alarmswitch.core.face
+import app.alarmswitch.core.keepOff
+import app.alarmswitch.core.save
+import app.alarmswitch.core.switchOff
+import app.alarmswitch.ring.RingScreen
+import app.alarmswitch.ring.RingService
+import app.alarmswitch.ui.EditScreen
+import app.alarmswitch.ui.HomeScreen
+import app.alarmswitch.ui.SettingsScreen
+import app.alarmswitch.ui.Shades
+import app.alarmswitch.ui.SwitchTheme
+import app.alarmswitch.ui.shades
+import app.alarmswitch.widget.WidgetDrawing
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.DayOfWeek
+import kotlin.math.roundToInt
+import kotlin.test.assertEquals
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+private const val PICTURES = "build/pictures"
+
+/** Draws everything the app can look like. What it drew is in app/build/pictures. */
+@RunWith(RobolectricTestRunner::class)
+class PicturesTest {
+    @get:Rule val compose = createComposeRule()
+
+    @get:Rule val sunday = Night(june(7, 21, 10))
+
+    private val swim = AlarmSet(id = 0, name = "Swimming", start = 9 * 60, end = 9 * 60 + 30, every = 10, days = setOf(DayOfWeek.SATURDAY))
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun screen(name: String, act: () -> Unit = {}, content: @Composable () -> Unit) {
+        val bars = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 136, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 63))
+            .build()
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(bars)) {
+                SwitchTheme(Shades(sunday.alarms.palette())) {
+                    Box(Modifier.fillMaxSize().background(shades.night)) { content() }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(3000)
+        act()
+        compose.mainClock.advanceTimeBy(3000)
+        compose.onAllNodes(isRoot()).onLast().captureRoboImage("$PICTURES/$name.png")
+    }
+
+    private fun home(name: String) = screen(name) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}) }
+
+    @Test
+    fun `home, on`() {
+        sunday.with(MORNING, swim)
+        home("home-on")
+    }
+
+    @Test
+    fun `home, off`() {
+        sunday.with(MORNING, swim)
+        sunday.alarms.switch(false)
+        home("home-off")
+    }
+
+    @Test
+    @Config(qualifiers = "+h1900dp")
+    fun `home, all of it`() {
+        sunday.with(MORNING, swim)
+        home("home-all")
+    }
+
+    @Test
+    fun `home, large text`() {
+        sunday.with(MORNING, swim)
+        RuntimeEnvironment.setFontScale(1.5f)
+        home("home-large-text")
+    }
+
+    @Test
+    fun `first run`() = screen("welcome") { EditScreen(null, {}, null, null) }
+
+    private fun edit(name: String, act: () -> Unit = {}) {
+        sunday.with(MORNING)
+        screen(name, act) { EditScreen(sunday.alarms.book.value.sets.single(), {}, {}, {}) }
+    }
+
+    @Test
+    @Config(qualifiers = "+h2300dp")
+    fun `changing a set, all of it`() = edit("edit-all")
+
+    @Test
+    fun `picking a time`() = edit("edit-time") { compose.onAllNodesWithText("First alarm").onFirst().performClick() }
+
+    @Test
+    fun `leaving one alarm out`() = edit("edit-one") {
+        compose.onNodeWithContentDescription("Alarms").performTouchInput { click(percentOffset(0.6f, 0.8f)) }
+    }
+
+    @Test
+    @Config(qualifiers = "+h2300dp")
+    fun `settings, all of it`() {
+        sunday.with(MORNING)
+        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value) {} }
+    }
+
+    private fun ring(name: String, alarms: Int, loudness: Float, act: () -> Unit = {}) {
+        sunday.with(MORNING)
+        repeat(alarms) { sunday.nextRing() }
+        screen(name, act = {
+            level(loudness)
+            act()
+        }) { RingScreen(onClose = {}) }
+    }
+
+    /** Sets how loud the alarm has got, which would take real seconds. */
+    @Suppress("UNCHECKED_CAST")
+    private fun level(loudness: Float) {
+        val field = RingService::class.java.getDeclaredField("loudness").apply { isAccessible = true }
+        (field.get(null) as MutableStateFlow<Float>).value = loudness
+    }
+
+    @Test
+    fun `an alarm that has just begun`() = ring("ring-start", 1, 12f)
+
+    @Test
+    fun `an alarm half way up`() = ring("ring-half", 12, 57f)
+
+    @Test
+    fun `the last alarm`() = ring("ring-last", 25, 100f)
+
+    @Test
+    fun `after stopping one`() = ring("ring-stopped", 3, 26f) { compose.onAllNodesWithText("Stop").onFirst().performClick() }
+
+    @Test
+    fun `after cancelling the rest`() = ring("ring-finished", 3, 26f) {
+        compose.onAllNodesWithText("I'm up").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        sunday.alarms.finish()
+    }
+
+    @Test
+    fun `what Android draws before the app runs has the app's colours`() {
+        val mint = Palette.of(Colour.MINT, emptyList())
+        val drawn = listOf(R.color.night, R.color.lit, R.color.lit_step, R.color.ink, R.color.ink_soft)
+        assertEquals(
+            listOf(mint.night, mint.lit, mint.litStep, mint.ink, mint.inkSoft).map(Integer::toHexString),
+            drawn.map { Integer.toHexString(sunday.app.getColor(it)) },
+        )
+    }
+
+    @Test
+    fun widgets() {
+        val now = june(7, 21, 10)
+        val on = Book().save(MORNING, now, NEW_YORK)
+        val books = mapOf(
+            "on" to on,
+            "off" to on.switchOff(now, NEW_YORK),
+            "kept-off" to on.keepOff(now),
+            "empty" to Book(),
+            "amber" to on.copy(settings = Settings(colour = Colour.AMBER)),
+        )
+        val sizes = mapOf(
+            "strip" to SizeF(373f, 98f), "tall" to SizeF(373f, 196f), "small" to SizeF(224f, 98f),
+            "square" to SizeF(149f, 196f), "tiny" to SizeF(75f, 98f),
+        )
+        for ((state, book) in books) for ((shape, size) in sizes) {
+            sunday.alarms.change { _, _ -> book }
+            draw("widget-$shape-$state", size, null, now)
+        }
+        val ringing = june(8, 6, 35)
+        sunday.alarms.change { _, _ -> on }
+        for ((shape, size) in sizes) draw("widget-$shape-ringing", size, "6:35 AM alarm", ringing)
+    }
+
+    private fun draw(name: String, size: SizeF, ringing: String?, now: java.time.Instant) {
+        val app = sunday.app
+        val alarms = sunday.alarms
+        val face = alarms.book.value.face(now, NEW_YORK, app.wording())
+        val views = WidgetDrawing(app, face, alarms.palette(), ringing).draw(size)
+        val density = app.resources.displayMetrics.density
+        val width = (size.width * density).roundToInt()
+        val height = (size.height * density).roundToInt()
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val frame = FrameLayout(screen)
+        frame.addView(views.apply(screen, frame))
+        screen.setContentView(frame, FrameLayout.LayoutParams(width, height))
+        shadowOf(Looper.getMainLooper()).idle()
+        frame.captureRoboImage("$PICTURES/$name.png")
+    }
+}

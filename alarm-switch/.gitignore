@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+
+# The key that signs the app. Whoever has it can publish updates that replace the app.
+*.p12
+*.jks
+*.keystore
+
+# Screenshots from phone-test.py
+phone-test/

@@ -1,0 +1,151 @@
+package app.alarmswitch
+
+import android.app.WallpaperManager
+import android.content.Context
+import android.os.UserManager
+import android.text.format.DateFormat
+import app.alarmswitch.core.Book
+import app.alarmswitch.core.EARLY
+import app.alarmswitch.core.Occurrence
+import app.alarmswitch.core.Palette
+import app.alarmswitch.core.Wording
+import app.alarmswitch.core.due
+import app.alarmswitch.core.finish
+import app.alarmswitch.core.look
+import app.alarmswitch.core.missed
+import app.alarmswitch.core.osPlan
+import app.alarmswitch.core.switchOff
+import app.alarmswitch.core.switchOn
+import app.alarmswitch.core.tidied
+import app.alarmswitch.ring.PhoneSounds
+import app.alarmswitch.ring.RingService
+import app.alarmswitch.widget.SwitchWidget
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The alarms, and the only way to change them.
+ *
+ * [change] saves, tells Android what to ring and redraws the widget and the tile, all before it
+ * returns. That is what keeps the switch honest: nothing can ring that it says is off.
+ */
+class Alarms private constructor(private val app: Context) {
+    internal val memory = Memory(app)
+    private val store = Store(app)
+    private val scheduler = Scheduler(app)
+    private val state = MutableStateFlow(store.load())
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+
+    val book: StateFlow<Book> = state.asStateFlow()
+
+    private val wallpaperState = MutableStateFlow(memory.wallpaper)
+
+    /** The wallpaper's main colours, as they were last seen. */
+    val wallpaper: StateFlow<List<Int>> = wallpaperState.asStateFlow()
+
+    @Synchronized
+    fun change(edit: Book.(now: Instant, zone: ZoneId) -> Book) {
+        val now = Time.now()
+        val zone = ZoneId.systemDefault()
+        val before = state.value
+        val after = before.edit(now, zone).tidied(now, zone)
+        state.value = after
+        if (after != before) store.save(after)
+        // The clock was set back. What rang after this moment is still to come, and has to ring then.
+        if (memory.lastRang?.isAfter(now.plus(EARLY)) == true) memory.lastRang = null
+        scheduler.apply(after.osPlan(now, zone, memory.lastRang))
+        memory.plannedAt = now
+
+        val look = after.look(now, zone)
+        if (!look.on || look.stretch!!.first.at > now) Notices.clearBetween(app)
+        redraw()
+    }
+
+    /** For taps inside the app: the screen follows at once, the slower work stays off its thread. */
+    fun later(work: Alarms.() -> Unit) {
+        background.launch { work() }
+    }
+
+    /** Hands everything to Android again. */
+    fun sync() = change { _, _ -> this }
+
+    /** The big switch. While an alarm is ringing, off means this morning, never tomorrow. */
+    fun switch(on: Boolean) {
+        if (!on && RingService.ringing.value != null) return finish()
+        change { now, zone -> if (on) switchOn(now, zone) else switchOff(now, zone) }
+    }
+
+    /** Android says the alarm for [at] is due. */
+    fun ring(at: Instant) {
+        val alarm = due(at)
+        if (alarm != null && alarm.at != memory.lastRang) {
+            memory.lastRang = alarm.at
+            RingService.start(app, alarm)
+        }
+        sync()
+    }
+
+    fun due(at: Instant): Occurrence? = state.value.due(at, Time.now(), ZoneId.systemDefault())
+
+    /** "I'm up": silence now, and nothing more this morning. */
+    fun finish() {
+        RingService.stop()
+        change { now, zone -> finish(now, zone) }
+    }
+
+    /** The phone restarted or its clock was moved, and an alarm may have been due meanwhile. */
+    fun catchUp() {
+        val now = Time.now()
+        val missed = memory.plannedAt?.let { state.value.missed(it, now, ZoneId.systemDefault()) }
+        sync()
+        if (missed != null && missed.at != memory.lastRang) scheduler.ringLate(missed.at)
+    }
+
+    /** Deletes copied sounds that no set uses any more. */
+    fun forgetOldSounds() = PhoneSounds.keepOnly(app, state.value.sets.mapTo(HashSet()) { it.sound })
+
+    /** Redraws everything outside the app that shows the alarms. */
+    fun redraw() {
+        if (!app.getSystemService(UserManager::class.java).isUserUnlocked) return
+        readWallpaper()
+        SwitchWidget.redraw(app)
+        SwitchTile.redraw(app)
+    }
+
+    fun palette(): Palette = Palette.of(state.value.settings.colour, wallpaper.value)
+
+    /** Android hands out a wallpaper's main colours without letting an app see the picture itself. */
+    private fun readWallpaper() {
+        val found = WallpaperManager.getInstance(app).getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: return
+        val colours = listOfNotNull(found.primaryColor, found.secondaryColor, found.tertiaryColor).map { it.toArgb() }
+        if (colours == wallpaper.value) return
+        memory.wallpaper = colours
+        wallpaperState.value = colours
+    }
+
+    companion object {
+        @Volatile private var instance: Alarms? = null
+
+        fun of(context: Context): Alarms = instance ?: synchronized(this) {
+            instance ?: Alarms(context.applicationContext).also { instance = it }
+        }
+    }
+}
+
+/** Times and dates the way this phone is set to show them. */
+fun Context.wording(): Wording {
+    val locale = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
+    return Wording(
+        zone = ZoneId.systemDefault(),
+        use24h = DateFormat.is24HourFormat(this),
+        datePattern = DateFormat.getBestDateTimePattern(locale, "EEEMMMd"),
+    )
+}

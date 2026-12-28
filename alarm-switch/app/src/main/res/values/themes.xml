@@ -1,0 +1,33 @@
+<resources>
+    <!-- One dark theme, day and night: this is a bedside app. -->
+    <style name="Theme.AlarmSwitch" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:colorBackground">@color/night</item>
+        <item name="android:windowSplashScreenBackground">@color/night</item>
+    </style>
+
+    <!-- The phone's own theme, so the widget's text is set in the phone's own font. -->
+    <style name="Theme.AlarmSwitch.Widget" parent="@android:style/Theme.DeviceDefault.DayNight" />
+
+    <style name="WidgetText">
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+    </style>
+    <style name="WidgetText.Headline">
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textFontWeight">650</item>
+    </style>
+    <style name="WidgetText.Detail">
+        <item name="android:textColor">@color/ink_soft</item>
+        <item name="android:textFontWeight">500</item>
+    </style>
+    <style name="WidgetText.Button">
+        <item name="android:background">@drawable/pill</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+</resources>
