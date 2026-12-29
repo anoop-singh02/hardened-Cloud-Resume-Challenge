@@ -13,8 +13,7 @@ with the rest of this repository, and nothing outside this folder and
 
 ## Installing it
 
-1. On the phone, open the [release page](https://github.com/anoop-singh02/hardened-Cloud-Resume-Challenge/releases/tag/alarm-switch)
-   and tap `alarm-switch.apk`.
+1. On the phone, open [alarm-switch.apk](https://github.com/anoop-singh02/hardened-Cloud-Resume-Challenge/raw/main/alarm-switch/published/alarm-switch.apk).
 2. Android asks whether the browser may install apps. Allow it, go back and tap Install.
 3. Open the app, set the times, and follow the cards on its main screen. One of them lets the app
    update itself.
@@ -29,16 +28,13 @@ Phones that have the app update themselves. To send them a new version:
 1. Make the change.
 2. Add an entry on top of [CHANGES.md](CHANGES.md) with a higher number. The phone shows its text
    after updating, so write it for the person holding it.
-3. Merge to `main`.
+3. Open a pull request. Its workflow tests the version and uses it on a real Android 17.
+4. Once that has passed, run `./publish.sh ALARM_SWITCH_KEY.txt`. It signs the version and puts it
+   into `published/`. Commit that too, and merge.
 
-The workflow then tests the version and uses it on a real Android 17. Once it has passed on `main`,
-publish it:
-
-    ./publish.sh ALARM_SWITCH_KEY.txt
-
-That signs the version and puts it on the release page. Each phone looks there every six hours and
-whenever the app is opened. It installs the new version by itself once no alarm is near and nobody
-is using the app.
+Each phone looks into `published/` on `main` every six hours and whenever the app is opened. It
+installs the new version by itself once no alarm is near and nobody is using the app. The workflow
+makes sure that what lies there was made from the source next to it.
 
 ### The signing key
 
@@ -46,9 +42,6 @@ Android only replaces an app with a version signed by the same key. `ALARM_SWITC
 key: a PKCS #12 file as Base64 text. It must never get into this repository. If it is lost, phones
 have to delete the app and install it anew. If somebody else gets it and can also write to this
 repository, they can send phones an app of their own.
-
-If the repository has the text as a secret named `ALARM_SWITCH_KEY`, the workflow publishes every
-new version by itself.
 
 ## How it is built
 
