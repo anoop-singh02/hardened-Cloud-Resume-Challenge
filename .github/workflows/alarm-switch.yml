@@ -68,6 +68,13 @@ jobs:
           ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
           mv app/build/publication "$RUNNER_TEMP/next"
           git checkout CHANGES.md
+      - name: Build version 1.0
+        if: matrix.part == 'why'
+        run: |
+          git fetch --depth 1 origin 73a9ff8687c5a09681c5af88b9d4228d192b060f
+          git worktree add "$RUNNER_TEMP/old" FETCH_HEAD
+          cd "$RUNNER_TEMP/old/alarm-switch"
+          ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
       - name: Start a phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -86,11 +93,7 @@ jobs:
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
       - name: Live through 28 December with version 1.0
         if: matrix.part == 'why'
-        run: |
-          git fetch --depth 1 origin 73a9ff8687c5a09681c5af88b9d4228d192b060f
-          git worktree add "$RUNNER_TEMP/old" FETCH_HEAD
-          (cd "$RUNNER_TEMP/old/alarm-switch" && ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/)
-          python3 why.py "$RUNNER_TEMP/old/alarm-switch/app/build/publication" "$RUNNER_TEMP/this"
+        run: python3 why.py "$RUNNER_TEMP/old/alarm-switch/app/build/publication" "$RUNNER_TEMP/this"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

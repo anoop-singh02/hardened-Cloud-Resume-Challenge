@@ -97,16 +97,37 @@ def update(name, folder, monday):
     p.first_ring(monday + p.DAY + 300, "Tuesday rings")
 
 
+def crash_twice(name, monday):
+    """Android may stop waking an app that crashes twice within two minutes. Does it do that to an alarm?"""
+    shell("settings put global hide_error_dialogs 1")
+    p.wake_up(1, 6, 5)
+    for time_ in ("once", "twice"):
+        before = shell("pidof app.alarmswitch")
+        started = time.time()
+        shell("am crash app.alarmswitch")
+        try:
+            p.until("back", lambda: shell("pidof app.alarmswitch") not in ("", before) and p.sounding(), 60, 1)
+            result(f"{name}: crashed {time_}, and rings again after {time.time() - started:.0f} s")
+        except SystemExit:
+            result(f"{name}: crashed {time_}, and does not ring again")
+    shell("input keyevent KEYCODE_SLEEP")
+    p.travel(1, 6, 9, 50)
+    try:
+        p.until("6:10", lambda: p.sounding() and p.now() >= monday + p.DAY + 600, 40)
+        result(f"{name}: the next alarm rings")
+    except SystemExit:
+        result(f"{name}: the next alarm stays SILENT")
+    print(shell("logcat -d | grep -iE 'crashed too many|bad process|Scheduling restart|Not allowed to ring|Unable to launch app app.alarmswitch|Background started FGS|ForegroundServiceStartNotAllowed' | tail -30"))
+
+
 def main():
     old, this = map(pathlib.Path, sys.argv[1:3])
     p.prepare()
     monday = p.set_the_alarms(old / "alarm-switch.apk")
     p.add_the_widget()
-    attempt("a quick swipe that starts on the switch", lambda name: swipe(name, monday, -600, 0, 150))
-    attempt("a slow swipe that starts on the switch", lambda name: swipe(name, monday, -300, 0, 800))
-    attempt("a swipe up that starts on the switch", lambda name: swipe(name, monday, -100, -500, 150))
     attempt("second touch where Stop was", lambda name: the_morning(name, monday))
     attempt("the update", lambda name: update(name, this, monday))
+    attempt("two crashes", lambda name: crash_twice(name, monday))
     print(shell("logcat -d -b crash -t 60"))
 
 
