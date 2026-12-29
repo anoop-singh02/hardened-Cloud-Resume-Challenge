@@ -4,10 +4,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.media.AudioManager
 import android.service.quicksettings.TileService
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAppWidgetManager
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.ShadowTileService
 
@@ -29,6 +31,19 @@ class PhoneWidgets : ShadowAppWidgetManager() {
 
     companion object {
         var broken = false
+    }
+}
+
+/** Lets an app change the volume only while it rings or is on the screen, and does not say so, like Android 17. */
+@Implements(AudioManager::class)
+class PhoneAudio : ShadowAudioManager() {
+    @Implementation
+    public override fun setStreamVolume(stream: Int, volume: Int, flags: Int) {
+        if (listens()) super.setStreamVolume(stream, volume, flags)
+    }
+
+    companion object {
+        var listens = { true }
     }
 }
 

@@ -2,7 +2,9 @@ package app.alarmswitch
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.app.Notification
 import android.content.Intent
+import android.os.Looper
 import android.os.Process
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.OffMeans
@@ -10,9 +12,11 @@ import app.alarmswitch.core.Where
 import app.alarmswitch.core.finish
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.ring.RingService
+import app.alarmswitch.ui.MainActivity
 import java.io.File
 import java.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Rule
@@ -290,6 +294,99 @@ class AlarmsTest {
         assertEquals(june(8, 6, 5), night.nextRing())
         val failures = night.record().filter { "failed" in it }
         assertEquals(listOf("6:00:00 AM  Something in the app failed. Drawing the widget: java.lang.IllegalStateException: No paper"), failures.map { it.substringBefore(" at ") })
+    }
+
+    @Test
+    fun `an alarm is loud wherever the phone's own volume was, and that comes back after it`() {
+        night.with(MORNING)
+        night.volume = 3
+        repeat(5) {
+            night.nextRing()
+            assertEquals(7, night.volume)
+            night.tap(TapReceiver.STOP)
+            assertEquals(3, night.volume)
+        }
+    }
+
+    /** Android ignores what the app does to the volume meanwhile, and does not say so. */
+    private fun unheard(work: () -> Unit) {
+        val usual = PhoneAudio.listens
+        PhoneAudio.listens = { false }
+        work()
+        PhoneAudio.listens = usual
+    }
+
+    @Test
+    fun `if the volume cannot go back after an alarm, it does after the next one`() {
+        night.with(MORNING)
+        night.volume = 3
+        night.nextRing()
+        unheard { night.tap(TapReceiver.STOP) }
+        assertEquals(7, night.volume)
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        assertEquals(3, night.volume)
+    }
+
+    @Test
+    fun `if the volume cannot go back after an alarm, it does when the app is opened`() {
+        night.with(MORNING)
+        night.volume = 3
+        night.nextRing()
+        unheard { night.tap(TapReceiver.STOP) }
+        PhoneAudio.listens = { true }
+        Robolectric.buildActivity(MainActivity::class.java).setup().use {
+            repeat(500) { if (night.volume != 3) Thread.sleep(10) }
+        }
+        assertEquals(3, night.volume)
+    }
+
+    @Test
+    fun `whoever moves the volume between two alarms gets that one back`() {
+        night.with(MORNING)
+        night.volume = 3
+        night.nextRing()
+        unheard { night.tap(TapReceiver.STOP) }
+        night.volume = 5
+        night.nextRing()
+        assertEquals(7, night.volume)
+        night.tap(TapReceiver.STOP)
+        assertEquals(5, night.volume)
+    }
+
+    @Test
+    fun `if Android keeps the volume down at first, the alarm turns it up as soon as it can`() {
+        night.with(MORNING)
+        night.volume = 3
+        unheard { night.nextRing() }
+        assertEquals(3, night.volume)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        night.settle()
+        assertEquals(7, night.volume)
+    }
+
+    @Test
+    fun `a stopped alarm says so for a second, and has no screen left that could light up the phone`() {
+        night.with(MORNING)
+        night.nextRing()
+        val screen = { night.notice("6:00 AM alarm")?.fullScreenIntent }
+        assertNotNull(screen())
+        RingService.stop(Where.WIDGET)
+        assertNull(screen())
+        assertEquals("Stopped", night.notice("6:00 AM alarm")!!.extras.getCharSequence(Notification.EXTRA_TEXT))
+        night.settle()
+        assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
+    }
+
+    @Test
+    fun `an alarm that begins while another takes its leave rings on`() {
+        night.with(MORNING)
+        night.nextRing()
+        RingService.stop(Where.WIDGET)
+        assertEquals(june(8, 6, 5), night.nextRing())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        assertEquals(june(8, 6, 5), night.settle()?.at)
+        assertEquals(listOf("6:05 AM alarm"), night.notices())
     }
 
     @Test

@@ -8,6 +8,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.SizeF
@@ -54,6 +56,7 @@ class Night(private val start: Instant) : ExternalResource() {
         private set
     private val clock get() = shadowOf(app.getSystemService(AlarmManager::class.java))
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
+    private val audio get() = app.getSystemService(AudioManager::class.java)
     private var service: ServiceController<RingService>? = null
     private var starts = 0
 
@@ -69,6 +72,7 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.running = { running }
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
         PhoneWidgets.broken = false
+        PhoneAudio.listens = { service?.let { !shadowOf(it.get()).isForegroundStopped } == true }
         startApp()
     }
 
@@ -130,7 +134,8 @@ class Night(private val start: Instant) : ExternalResource() {
 
     /** Lets everything that is waiting for its turn happen, and says which alarm is going off afterwards. */
     fun settle(): Occurrence? {
-        shadowOf(Looper.getMainLooper()).idle()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
         endService()
         while (true) {
             val intent = shadowOf(app).nextStartedService ?: break
@@ -140,7 +145,11 @@ class Night(private val start: Instant) : ExternalResource() {
             notifications.cancel(shadowOf(running.get()).lastForegroundNotificationId)
             running.get().onStartCommand(intent, 0, ++starts)
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        main.idle()
+        Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().filter { it.name == "ringer" }
+            .forEach { shadowOf(it.looper).idle() }
+        // An alarm that is over is gone after a second.
+        if (RingService.ringing.value == null) main.idleFor(Duration.ofSeconds(1))
         endService()
         return RingService.ringing.value
     }
@@ -188,9 +197,21 @@ class Night(private val start: Instant) : ExternalResource() {
         settle()
     }
 
+    /** The phone's own alarm volume, from 1 to 7. */
+    var volume: Int
+        get() = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+        set(value) = PhoneAudio.listens.let { usual ->
+            PhoneAudio.listens = { true }
+            audio.setStreamVolume(AudioManager.STREAM_ALARM, value, 0)
+            PhoneAudio.listens = usual
+        }
+
     /** The titles of the notifications on the phone. */
-    fun notices(): List<String> = notifications.activeNotifications
-        .map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+    fun notices(): List<String> = notifications.activeNotifications.map { it.notification.title }
+
+    fun notice(title: String): Notification? = notifications.activeNotifications.map { it.notification }.firstOrNull { it.title == title }
+
+    private val Notification.title get() = extras.getCharSequence(Notification.EXTRA_TITLE).toString()
 
     fun clearNotices() = notifications.cancelAll()
 

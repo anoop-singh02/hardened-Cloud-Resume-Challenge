@@ -31,7 +31,15 @@ import kotlinx.coroutines.flow.asStateFlow
 class RingService : Service() {
     private lateinit var ringer: Ringer
     private var startId = 0
+
+    /** The number alternates, because only a new notification brings up the alarm screen. */
+    private val noticeId get() = if (startId % 2 == 0) EVEN_ID else ODD_ID
     private val giveUp = Runnable { end(Event.What.UNANSWERED) }
+    private val leave = Runnable {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        // Android keeps the service if another alarm has already asked for it.
+        stopSelf(startId)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,16 +51,16 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         this.startId = startId
+        main.removeCallbacks(leave)
         val alarms = Alarms.of(this)
         val alarm = intent?.let { alarms.due(Instant.ofEpochMilli(it.getLongExtra(AT, 0))) }
         val shown = alarm ?: now.value
         val rest = shown?.let { alarms.book.value.restAfter(it, ZoneId.systemDefault()) }
 
-        // Android wants a notification even if the alarm was switched off a moment ago. The number
-        // alternates because only a new notification brings up the alarm screen.
+        // Android wants a notification even if the alarm was switched off a moment ago.
         try {
             startForeground(
-                if (startId % 2 == 0) EVEN_ID else ODD_ID,
+                noticeId,
                 Notices.ringing(this, shown, rest),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
             )
@@ -63,7 +71,7 @@ class RingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (alarm != null) ring(alarm) else if (shown == null) leave()
+        if (alarm != null) ring(alarm) else if (shown == null) leave.run()
         return START_REDELIVER_INTENT
     }
 
@@ -90,23 +98,22 @@ class RingService : Service() {
         ringer.stop()
 
         val alarms = Alarms.of(this)
+        alarms.aside("Saying that it is over") {
+            Notices.over(this, noticeId, alarm, if (how == Event.What.STOPPED) "Stopped" else "Nobody stopped it")
+        }
         alarms.aside("Taking notes") { alarms.diary.add(Event.of(at, how, listOf(alarm), where, ringer.trouble)) }
         alarms.aside("Saying when the next one rings") {
             val rest = alarms.book.value.restAfter(alarm, ZoneId.systemDefault())?.after(at)
             if (rest != null) Notices.between(this, rest) else if (how == Event.What.UNANSWERED) Notices.unanswered(this, alarm)
         }
         alarms.redraw()
-        leave()
-    }
-
-    /** With [startId], Android keeps the service if the next alarm has already asked for it. */
-    private fun leave() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
+        // Until then, Android lets the app put the phone's own alarm volume back.
+        main.postDelayed(leave, PARTING)
     }
 
     override fun onDestroy() {
         main.removeCallbacks(giveUp)
+        main.removeCallbacks(leave)
         ringer.release()
         now.value = null
         running = null
@@ -120,6 +127,7 @@ class RingService : Service() {
         private const val EVEN_ID = 100
         private const val ODD_ID = 101
         private const val SECOND_THOUGHT = 3L
+        private const val PARTING = 1000L
 
         private val main = Handler(Looper.getMainLooper())
         private val now = MutableStateFlow<Occurrence?>(null)

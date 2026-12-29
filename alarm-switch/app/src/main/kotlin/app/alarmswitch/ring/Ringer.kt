@@ -49,6 +49,7 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
     private var startedAt = 0L
     private var level = 0f
     private var shortfallDb = 0f
+    private var lastTurn = 0L
     private var lastTry = 0L
 
     /** Starts an alarm. One that is already ringing hands over, and the sound carries on from its loudness. */
@@ -60,7 +61,7 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         target = loudness
         ringing = true
         val alarms = Alarms.of(context)
-        alarms.aside("Turning up the alarm volume") { shortfallDb = AlarmVolume.raise(context, this) }
+        turnUp()
         alarms.aside("Asking others to be quiet") { audio.requestAudioFocus(focus) }
         open()
         climb.run()
@@ -97,11 +98,20 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             handler.removeCallbacks(this)
             level = Volume.fade(SystemClock.elapsedRealtime() - startedAt, fadeInSeconds, target, startAt)
             if (player == null && SystemClock.elapsedRealtime() - lastTry > 1000) open()
+            if (shortfallDb > 0 && SystemClock.elapsedRealtime() - lastTurn > 1000) {
+                turnUp()
+                note()
+            }
             val gain = Volume.gain(level, shortfallDb) * if (audio.mode in CALLS) DURING_CALL else 1f
             player?.setVolume(gain, gain)
             onLevel(level)
             handler.postDelayed(this, 100)
         }
+    }
+
+    private fun turnUp() {
+        lastTurn = SystemClock.elapsedRealtime()
+        Alarms.of(context).aside("Turning up the alarm volume") { shortfallDb = AlarmVolume.raise(context, this) }
     }
 
     private fun open() {
@@ -112,6 +122,10 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             // A sound from the phone may be damaged or gone. An alarm still has to make a noise.
             player = load(sound) ?: load(Sounds.forLoudness(Sounds.AUTO, target))
         }
+        note()
+    }
+
+    private fun note() {
         trouble = when {
             player == null -> "Its sound could not be played"
             shortfallDb > 0 -> "The phone kept the alarm volume down"

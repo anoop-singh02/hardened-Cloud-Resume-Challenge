@@ -74,6 +74,19 @@ internal object Notices {
         }
     }
 
+    /**
+     * Turns the notification [id] of a ringing alarm into one that says how that ended, before it goes.
+     * On a phone in use, Android keeps showing it for a few seconds after that. If the display were
+     * switched off just then, Android would turn it on again for the alarm screen, unless that is gone.
+     */
+    fun over(context: Context, id: Int, alarm: Occurrence, how: String) = post(context, id, RINGING) {
+        setContentTitle("${context.wording().clock(alarm.at)} alarm")
+        setContentText(how)
+        setCategory(Notification.CATEGORY_ALARM)
+        setVisibility(Notification.VISIBILITY_PUBLIC)
+        setOnlyAlertOnce(true)
+    }
+
     /** One alarm was stopped and more are coming: says when, and offers to switch them off. */
     fun between(context: Context, rest: Stretch) {
         val words = context.wording()

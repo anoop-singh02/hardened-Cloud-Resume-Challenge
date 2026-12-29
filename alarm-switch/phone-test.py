@@ -45,6 +45,8 @@ PIN = "1234"
 LIT, DARK = "a2f0d9", "11252a"
 DAY = 24 * 60 * 60
 SHOTS = pathlib.Path("phone-test")
+# Of 7.
+OWN_VOLUME = 3
 # How much longer than usual to wait. An emulator without hardware support needs about 10.
 PATIENCE = float(os.environ.get("PATIENCE", 1))
 
@@ -158,6 +160,14 @@ def middle(node):
     return (left + right) // 2, (top + bottom) // 2
 
 
+def go_to_sleep():
+    """Switches the display off after an alarm was stopped. Nothing may light it up again."""
+    shell("input keyevent KEYCODE_SLEEP")
+    for _ in range(4):
+        time.sleep(1)
+        make_sure("the display stays off", "mWakefulness=Awake" not in shell("dumpsys power"))
+
+
 def go_home():
     """Opens the home screen at the page with the widget."""
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
@@ -254,9 +264,21 @@ def silenced():
 
 
 def alarm_volume():
+    """Where the slider for alarms is, and how far it goes."""
     text = shell("cmd media_session volume --stream 4 --get")
     level, top = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", text).groups()
     return int(level), int(top)
+
+
+def choose_volume():
+    """What somebody might have set. The app turns it all the way up while it rings."""
+    shell(f"cmd media_session volume --stream 4 --set {OWN_VOLUME}")
+    until("the slider for alarms to move", lambda: alarm_volume()[0] == OWN_VOLUME, 10)
+
+
+def until_silence():
+    until("silence", lambda: not sounding())
+    until("the phone's own alarm volume to come back", lambda: alarm_volume()[0] == OWN_VOLUME)
 
 
 # The test
@@ -357,8 +379,8 @@ def ring_on_a_restarted_locked_phone(monday):
     make_sure("the phone is still locked", "RUNNING_LOCKED" in shell("dumpsys activity users"))
     first_ring(monday, "after a restart, before the PIN is entered, the alarms are set again")
 
+    choose_volume()
     _, loudest = alarm_volume()
-    shell("cmd media_session volume --stream 4 --set 3")
     shell("input keyevent KEYCODE_SLEEP")
     travel(0, 5, 59, 40)
     until("the six o'clock alarm", lambda: "RingActivity" in on_top(), 60)
@@ -369,8 +391,7 @@ def ring_on_a_restarted_locked_phone(monday):
     shot("6-ringing")
     make_sure(f"Android lets the sound through: {silenced()}", not silenced())
     tap("Stop")
-    until("silence", lambda: not sounding())
-    until("the alarm volume to go back", lambda: alarm_volume() == (3, loudest))
+    until_silence()
     first_ring(monday + 300, "Stop silences it, puts the volume back and leaves 6:05 alone")
     shot("7-stopped")
 
@@ -384,8 +405,7 @@ def sleep_through_one(monday):
     make_sure(f"only one of them has a notification: {ringing_notices()}", len(ringing_notices()) == 1)
     shot("8-second-one")
     tap("Stop")
-    until("silence", lambda: not sounding())
-    until("the alarm volume to go back", lambda: alarm_volume()[0] == 3)
+    until_silence()
     first_ring(monday + 900, "an alarm nobody stops makes way for the next, and one Stop silences both")
 
 
@@ -441,7 +461,7 @@ def wake_up_to_the_new_version(monday):
     until("Tuesday's first alarm", lambda: "RingActivity" in on_top() and sounding(), 60)
     say("the morning after, the new version rings")
     tap("I'm up")
-    until("silence", lambda: not sounding())
+    until_silence()
     shot("10-question")
     first_ring(monday + DAY + 300, "\"I'm up\" only asks, over the lock screen")
     tap("Yes, I'm up", hold=1500)
@@ -506,13 +526,14 @@ def touch_the_alarm_screen(monday):
 def touch_the_widget(tuesday):
     # On a phone in use, the alarm is a notification that lies over the top of the home screen, and
     # over the widget. Whoever goes home from the alarm screen has only the widget there.
+    choose_volume()
     wake_up(1, 6, 0)
     go_home()
     pill = middle(until("Stop on the widget", lambda: on_the_widget("pill")))
     shot("4-widget-ringing")
     touch(pill)
     touch(pill)
-    until("silence", lambda: not sounding())
+    until_silence()
     first_ring(tuesday + 300, "tapping Stop on the widget twice leaves 6:05 on")
     time.sleep(3)
     shot("5-widget-tapped-twice")
@@ -564,7 +585,7 @@ def touch_the_tile(wednesday):
     tile = middle(find("Alarms"))
     touch(tile)
     touch(tile)
-    until("silence", lambda: not sounding())
+    until_silence()
     time.sleep(3)
     first_ring(wednesday + 300, "tapping the tile twice leaves 6:05 on")
     tap_the_tile()
@@ -619,10 +640,12 @@ def read_the_record(*expected):
 
 
 def sleep_until_the_next_one(monday):
+    choose_volume()
     wake_up(0, 6, 0)
     tap("Stop")
-    until("silence", lambda: not sounding())
-    shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle")
+    until_silence()
+    go_to_sleep()
+    shell("dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle")
     print("    It sleeps:", shell("dumpsys deviceidle get deep"), shell("dumpsys power | grep mWakefulness="), flush=True)
     # Asking the phone for anything meanwhile could keep it awake.
     time.sleep(max(0, monday + 298 - now()))
@@ -649,6 +672,8 @@ def alarm(i):
 
 def until_it_rings(name, seconds):
     until(f"the {name}", lambda: sounding() and find(name) is not None, seconds)
+    until("a screen of its own for it", lambda: "RingActivity" in on_top(), 10)
+    until("the alarm volume to go all the way up", lambda: len(set(alarm_volume())) == 1, 10)
     make_sure(f"Android lets the {name} through: {silenced()}", not silenced())
 
 
@@ -715,17 +740,21 @@ def answers():
 
 def whole_morning(monday):
     add_the_tile()
+    choose_volume()
     shell("cmd audio set-ringer-mode SILENT; cmd notification set_dnd priority; cmd power set-mode 1")
     print("    Before it:", shell("settings get global mode_ringer; settings get global zen_mode; settings get global low_power"), flush=True)
     ways = answers()
     for i in range(25):
         hour, minute, name = alarm(i)
-        shell("input keyevent KEYCODE_SLEEP")
+        if sounding():
+            shell("input keyevent KEYCODE_SLEEP")
+        else:
+            go_to_sleep()
         travel(0, *divmod(hour * 60 + minute - 1, 60), 50)
         until_it_rings(name, 60)
         way = ways[i % len(ways)]
         if way() is None:
-            until("silence", lambda: not sounding())
+            until_silence()
             time.sleep(2)
         following = monday + 300 * (i + 1) if i < 24 else monday + DAY
         first_ring(following, f"{name}: rings. {way.__name__.replace('_', ' ').capitalize()}. The next one is on")
@@ -740,6 +769,7 @@ def whole_morning(monday):
 def real_morning(monday):
     """Nothing here touches the phone between two alarms, as asking it anything could keep it awake."""
     travel(0, 5, 58)
+    choose_volume()
     shell("cmd audio set-ringer-mode SILENT; cmd notification set_dnd priority")
     shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle")
     ahead = monday - now()
@@ -751,10 +781,13 @@ def real_morning(monday):
         until("a sound", sounding, 20, 0.3)
         until_it_rings(name, 20)
         way = ways[i % len(ways)]
-        if way() is None:
-            until("silence", lambda: not sounding())
+        stopped = way() is None
+        if stopped:
+            until_silence()
         following = monday + 300 * (i + 1) if i < 24 else monday + DAY
         first_ring(following, f"{name}: rings by itself. {way.__name__.replace('_', ' ').capitalize()}. The next one is on")
+        if stopped:
+            go_to_sleep()
         shell("input keyevent KEYCODE_SLEEP; dumpsys deviceidle force-idle")
     shell("dumpsys battery reset; dumpsys deviceidle unforce; cmd notification set_dnd off; cmd audio set-ringer-mode NORMAL")
 
@@ -773,8 +806,10 @@ def crash(monday):
     print("    It shows as", "the alarm screen" if "RingActivity" in on_top() else "a notification over the home screen", flush=True)
     shot("2-after-a-crash")
     touch(middle(stop))
-    until("silence", lambda: not sounding())
-    first_ring(monday + 900, "6:15 is next")
+    # At once, while Android still shows the notification.
+    go_to_sleep()
+    until_silence()
+    first_ring(monday + 900, "it can be stopped, the display stays off, the volume is as it was, and 6:15 is next")
     wake_up(0, 6, 15)
     tap("Stop")
     first_ring(monday + 1200, "it rings, and 6:20 is next")

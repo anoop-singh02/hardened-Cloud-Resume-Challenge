@@ -27,10 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.alarmswitch.Alarms
+import app.alarmswitch.aside
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.remove
 import app.alarmswitch.core.save
+import app.alarmswitch.ring.AlarmVolume
 import app.alarmswitch.ring.RingScreen
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.update.Updates
@@ -62,7 +64,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         // Puts everything right again if Android had stopped the app completely.
-        Alarms.of(this).later { sync() }
+        Alarms.of(this).later {
+            aside("Putting the alarm volume back") { AlarmVolume.restore(applicationContext) }
+            sync()
+        }
         Updates.of(this).lookNow()
     }
 }
