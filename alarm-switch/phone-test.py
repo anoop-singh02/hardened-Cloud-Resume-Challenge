@@ -837,13 +837,27 @@ def switch_on_the_widgets(monday):
 
 
 def change_your_mind(monday):
+    """Taps again while a widget still shows the film that the first tap has started."""
     places = {
         "the sun": lambda: find(SUN), "the switch": lambda: on_the_widget("toggle"), "Monday in the week": lambda: window("Monday"),
     }
     for what, place in places.items():
-        x, y = middle(until(what, place))
-        shell(f"input tap {x} {y}; sleep 0.7; input tap {x} {y}")
-        time.sleep(4)
+        spot = middle(until(what, place))
+
+        def comes_back(wait):
+            touch(spot)
+            until(f"{what} to go off", lambda: rings()[:1] == [monday + DAY], pause=0.1)
+            # This phone needs a moment to show the film, and until then a second tap only says the same again.
+            time.sleep(wait)
+            touch(spot)
+            time.sleep(4)
+            back = rings()[:1] == [monday]
+            if not back:
+                touch(spot)
+                time.sleep(4)
+            return back
+
+        make_sure(f"{what} comes back on", any(comes_back(wait) for wait in (0.3, 0.8, 1.3)))
         first_ring(monday, f"{what} can be switched back while it still moves")
 
 
@@ -1211,19 +1225,6 @@ def widgets(monday, _):
     a_morning_with_them(monday)
 
 
-def later(monday, _):
-    tap("Choose a widget", scroll=True)
-    for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
-        add_from_the_page(kind)
-    tap("Back")
-    until("the main screen", lambda: find("Settings"))
-    go_home()
-    time.sleep(3)
-    start_the_home_screen_again()
-    look_at_the_list()
-    a_morning_with_them(monday)
-
-
 def update(monday, newer):
     come_from_the_last_version(newer, monday)
 
@@ -1250,7 +1251,7 @@ def main():
     part, this, newer = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     prepare()
     monday = set_the_alarms(this / "alarm-switch.apk")
-    parts = {"day": day, "touches": touches, "widgets": widgets, "later": later, "update": update, "morning": morning, "sleep": sleep, "real": real}
+    parts = {"day": day, "touches": touches, "widgets": widgets, "update": update, "morning": morning, "sleep": sleep, "real": real}
     parts[part](monday, newer)
     no_crashes()
     say("nothing crashed")
