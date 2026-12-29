@@ -1,24 +1,30 @@
 package app.alarmswitch
 
+import android.appwidget.AppWidgetManager
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.descendants
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
 import app.alarmswitch.ui.WidgetsScreen
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 /** The page that shows every widget before it is on the home screen. */
 @RunWith(RobolectricTestRunner::class)
@@ -115,6 +121,19 @@ class WidgetsPageTest {
         assertTrue(words().count { it == "Off" } > 1)
         pass(5000)
         assertEquals(before, words())
+    }
+
+    @Test
+    fun `Add asks the home screen, and says what to do if that cannot be asked`() {
+        open()
+        val phone = shadowOf(AppWidgetManager.getInstance(night.app))
+        fun add() = compose.onAllNodesWithText("Add")[1].performScrollTo().performClick()
+        phone.setRequestPinAppWidgetSupported(true)
+        add()
+        assertNull(ShadowToast.getLatestToast())
+        phone.setRequestPinAppWidgetSupported(false)
+        add()
+        assertEquals("Touch and hold an empty place on your home screen, then tap Widgets.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

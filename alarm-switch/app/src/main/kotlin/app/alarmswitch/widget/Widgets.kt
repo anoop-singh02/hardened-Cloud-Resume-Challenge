@@ -1,12 +1,10 @@
 package app.alarmswitch.widget
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration.ORIENTATION_LANDSCAPE
 import android.os.Build
 import android.os.Build.VERSION.SDK_INT
@@ -112,9 +110,9 @@ internal object Widgets {
 
     /** Whether a film from [before] to [now] makes sense: only if somebody is looking, and wide awake. */
     private fun maySeeIt(context: Context, before: Scene, now: Scene): Boolean =
-        !before.morning && !now.morning && canMove(context) && context.getSystemService(PowerManager::class.java).isInteractive &&
+        !before.morning && !now.morning && context.getSystemService(PowerManager::class.java).isInteractive &&
             // Whoever finds their way by touch would lose their place in the widget.
-            !context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+            !context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled && canMove(context)
 
     /** Whether this phone can play films, and its owner likes to see things move. */
     fun canMove(context: Context): Boolean =
@@ -200,14 +198,7 @@ internal object Widgets {
     /** Asks the home screen to add one. False if this home screen cannot be asked. */
     fun offer(context: Context, kind: Kind): Boolean {
         val manager = AppWidgetManager.getInstance(context) ?: return false
-        if (!manager.isRequestPinAppWidgetSupported) return false
-        // Called once it is placed, to draw it straight away.
-        val placed = PendingIntent.getBroadcast(
-            context, 0,
-            Intent(context, kind.provider).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        return manager.requestPinAppWidget(ComponentName(context, kind.provider), null, placed)
+        return manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(context, kind.provider), null, null)
     }
 
     private fun AppWidgetManager.ids(context: Context, kind: Kind) = getAppWidgetIds(ComponentName(context, kind.provider))

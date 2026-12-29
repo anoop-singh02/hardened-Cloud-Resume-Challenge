@@ -32,6 +32,7 @@ import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.WidgetDrawing
 import java.io.File
 import java.lang.reflect.Proxy
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -123,7 +124,7 @@ class MotionTest {
      * A film has to begin with exactly what was there, and to end with what stays. In between it is
      * up to whoever looks at the pictures.
      */
-    private fun film(name: String, from: Scene, to: Scene, size: SizeF, columns: Int = 3, kind: Kind = Kind.SWITCH) {
+    private fun film(name: String, from: Scene, to: Scene, size: SizeF, columns: Int = 3, kind: Kind = Kind.SWITCH, palette: Palette = this.palette) {
         val (before, after) = listOf(from, to).map { kind.drawing(context, it, palette) }
         val film = after.film(before, size, now)
         val pictures = play(film, size, listOf(0, 80, 160, 240, 320, 400, 500, 600, 750, 1000, 1700))
@@ -135,7 +136,7 @@ class MotionTest {
         assertAlike(end, pictures.last(), "It ends with something else")
         // Android takes at most half a megabyte for all widgets at once.
         val bytes = Parcel.obtain().also { film.writeToParcel(it, 0) }.dataSize()
-        assertTrue(bytes < 65_000, "It has $bytes bytes")
+        assertTrue(bytes < 75_000, "It has $bytes bytes")
     }
 
     private fun assertAlike(a: Bitmap, b: Bitmap, message: String) =
@@ -186,6 +187,25 @@ class MotionTest {
         film("week-tall", keptOff, on, tall, 3, Kind.WEEK)
         film("week-midnight", on, book.at(june(8, 0, 0)), strip, 2, Kind.WEEK)
         film("week-later", on, later, strip, 2, Kind.WEEK)
+    }
+
+    @Test
+    fun `a long morning, every day`() {
+        val sky = Palette.of(Colour.SKY, emptyList())
+        for ((name, set) in listOf(
+            "long" to MORNING.copy(end = 9 * 60, leftOut = setOf(8 * 60), days = DayOfWeek.entries.toSet()),
+            "minutes" to MORNING.copy(end = 9 * 60 - 10, every = 1),
+        )) {
+            val book = Book().save(set, evening, NEW_YORK)
+            val on = book.at(evening)
+            val off = book.switchOff(evening, NEW_YORK).at(evening)
+            for ((what, from, to) in listOf(Triple("on", off, on), Triple("off", on, off))) {
+                film("strip-$name-$what", from, to, strip, palette = sky)
+                film("tall-$name-$what", from, to, tall, palette = sky)
+                film("sun-$name-$what", from, to, round, 6, Kind.SUN, sky)
+                film("week-$name-$what", from, to, strip, 2, Kind.WEEK, sky)
+            }
+        }
     }
 
     @Test

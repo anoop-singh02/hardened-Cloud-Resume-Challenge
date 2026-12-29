@@ -353,6 +353,19 @@ class WidgetsTest {
     }
 
     @Test
+    fun `with an alarm in every minute of the day, a film would be too large to be sent`() {
+        night.with(MORNING.copy(every = 1, end = MORNING.start - 1))
+        val all = Kind.entries.map { place(it) }
+        val before = all.map { it.picture() }
+        switch(false)
+        // A week always has seven windows.
+        assertEquals(listOf(Kind.WEEK), Kind.entries.filter { all[it.ordinal].moves })
+        pass(3000)
+        all.zip(before).forEach { (widget, picture) -> assertTrue(difference(picture, widget.picture()) > 20) }
+        assertTrue(night.record().none { "failed" in it })
+    }
+
+    @Test
     fun `if a film cannot be made, the new picture is there all the same`() {
         val widget = place(Kind.WEEK)
         // As if an older version had shown fewer days.

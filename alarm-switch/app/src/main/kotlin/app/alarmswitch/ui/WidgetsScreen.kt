@@ -6,6 +6,7 @@ import android.util.SizeF
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -95,7 +96,12 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
                                 Text(stringResource(kind.title), color = shades.moon, style = Type.strong)
                                 Text(stringResource(kind.description), Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
                             }
-                            PillButton("Add", { Widgets.offer(context, kind) }, strong = true)
+                            PillButton("Add", {
+                                if (!Widgets.offer(context, kind)) {
+                                    val how = "Touch and hold an empty place on your home screen, then tap Widgets."
+                                    Toast.makeText(context, how, Toast.LENGTH_LONG).show()
+                                }
+                            }, strong = true)
                         }
                     }
                 }
@@ -144,7 +150,9 @@ private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing,
         // Lies on top, so that a tap plays with the picture and leaves the alarms alone.
         Box(
             Modifier.matchParentSize()
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Show how it moves") { turn++ }
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = if (moves) "Show how it moves" else "Show how it changes") {
+                    turn++
+                }
                 .semantics { contentDescription = "What $name looks like" },
         )
     }

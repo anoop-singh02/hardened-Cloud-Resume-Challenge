@@ -73,7 +73,8 @@ from how it looked before to how it looks now. That is a
 [Remote Compose](https://developer.android.com/jetpack/androidx/releases/compose-remote) document,
 which the home screen plays by itself while the app sleeps. Three seconds later the plain drawing
 takes its place. So a film can fail and nothing is lost: not a tap, not an alarm, not even the
-picture.
+picture. And before anybody sees one, the app plays them to itself. If they come out wrong on this
+phone, its widgets stand still.
 
 Three rules hold everywhere:
 

@@ -56,7 +56,9 @@ internal fun film(end: Still, seconds: Float, since: Instant, draw: Film.() -> U
         RcCanvas(writer) { Film(this, end, seconds, since).draw() }
         writer.endCanvas()
     }
-    return RemoteViews(RemoteViews.DrawInstructions.Builder(listOf(writer.encodeToByteArray())).build()).apply {
+    val bytes = writer.encodeToByteArray()
+    check(bytes.size < MOST_BYTES) { "It would have ${bytes.size} bytes" }
+    return RemoteViews(RemoteViews.DrawInstructions.Builder(listOf(bytes)).build()).apply {
         // There are no views in it that could have names, so its buttons have numbers.
         places.forEachIndexed { i, (_, button) -> setOnClickPendingIntent(i, button.does) }
     }
@@ -67,6 +69,9 @@ internal const val FILM_VERSION = 6
 private val PLAYER = RcProfile.core(docApiLevel = FILM_VERSION, profileFlags = RcProfileFlags.Baseline)
 
 private const val OLD_NEWS_SECONDS = 30f
+
+/** Half a megabyte can be on its way to a home screen at once. With hundreds of alarms, all widgets together could be more. */
+private const val MOST_BYTES = 150_000
 
 internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: Float, since: Instant) {
     val dp = end.dp
