@@ -16,6 +16,7 @@ PART says what to try. Each can have an emulator of its own, which saves time.
     widgets  Puts all three widgets on the home screen, films them while they move, and sees to it that
              they do what they say, before, during and after a morning.
     update   Starts with an older version, whose widget is on the home screen, and lets it update itself.
+             Then starts with it again, and installs the new one with a tap.
     sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
              else the clock is moved, and a phone that sleeps may behave in another way. Then it
              makes the app crash while an alarm rings.
@@ -143,8 +144,10 @@ def tap(pattern, scroll=False, hold=0):
     """Taps what says [pattern], or keeps a finger on it for [hold] milliseconds. Returns where that was."""
     def look():
         node = find(pattern)
-        if node is None and scroll:
+        # Further down it is covered by the phone's own buttons.
+        if scroll and (node is None or middle(node)[1] > 2150):
             shell("input swipe 200 900 200 500 400")
+            return None
         return node
 
     place = middle(until(f"'{pattern}' on the screen", look))
@@ -407,8 +410,12 @@ def add_the_widget():
         tap("Back")
     else:
         tap("Add to home screen|Add automatically")
+        until("the app again", lambda: find("Settings"))
+        time.sleep(2)
     shell("input keyevent KEYCODE_HOME")
     until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
+    # In a hurry, the home screen of the emulator once put the same one there twice. Then Android only draws one of them.
+    make_sure("the home screen has added it once", sum(words(node) == "Alarms for tomorrow" for node in nodes()) == 1)
 
 
 def add_the_tile():
@@ -513,6 +520,7 @@ def published(folder):
     shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
     yield json.loads((folder / "latest.json").read_text())
     server.shutdown()
+    server.server_close()
 
 
 def version():
@@ -972,6 +980,59 @@ def come_from_the_last_version(folder, monday):
     first_ring(monday + 600, "so does that, and 6:10 is next")
 
 
+def install_it_now(apk, folder, allow_first):
+    """Taps the button for it instead of waiting. Android has to be asked for that once, before or on the way."""
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    monday = set_the_alarms(apk)
+
+    def allowed():
+        return ": allow" in shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES")
+
+    def installed():
+        # If Android had to ask, it may want to hear it once more.
+        button = None if allow_first else find("Update|Install")
+        if button is not None:
+            shot("5-question-again")
+            touch(middle(button))
+        return version() == newer["code"]
+
+    with published(folder) as newer:
+        shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES default; input keyevent KEYCODE_HOME; sleep 1")
+        # It looks for a newer version whenever somebody opens it.
+        shell(f"am start -W -n {APP}/.ui.MainActivity")
+        until("word of the newer version", lambda: find(f"Version {newer['name']} is ready"), 60)
+        shot("3-ready")
+        if allow_first:
+            tap("Allow", scroll=True)
+            tap("Always allow")
+            until("Android to allow it", allowed)
+            shot("4-allowed")
+            shell("input keyevent KEYCODE_BACK")
+            until("the app again", lambda: APP in on_top())
+            shell("input swipe 200 500 200 1900 100")
+        tap("Install now", scroll=True)
+        if not allow_first:
+            until("Android's question", lambda: find("Allow Alarm Switch to install apps\\?"), 60)
+            shot("5-question")
+            tap("Always allow")
+        until("the new version", installed, 90, 3)
+    way = "" if allow_first else ", with Android asking on the way,"
+    first_ring(monday, f"a tap on Install now{way} installs {newer['name']}, and Monday is still set")
+    make_sure("from now on it may update itself", allowed())
+
+    def number():
+        node = find(f"Version {newer['name']}")
+        if node is None:
+            shell("input swipe 200 1700 200 700 400")
+        return node
+
+    shell(f"am start -W -n {APP}/.ui.MainActivity")
+    tap("Settings")
+    until("its number in the settings", number)
+    shot("6-settings")
+    say("and the settings say so")
+
+
 # Five real minutes
 
 
@@ -1240,8 +1301,10 @@ def widgets(monday, _):
     a_morning_with_them(monday)
 
 
-def update(monday, newer):
+def update(apk, monday, newer):
     come_from_the_last_version(newer, monday)
+    install_it_now(apk, newer, allow_first=True)
+    install_it_now(apk, newer, allow_first=False)
 
 
 def morning(monday, _):
@@ -1265,8 +1328,10 @@ def sleep(monday, _):
 def main():
     part, this, newer = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     prepare()
-    monday = set_the_alarms(this / "alarm-switch.apk")
-    parts = {"day": day, "touches": touches, "widgets": widgets, "update": update, "morning": morning, "sleep": sleep, "real": real}
+    apk = this / "alarm-switch.apk"
+    monday = set_the_alarms(apk)
+    parts = {"day": day, "touches": touches, "widgets": widgets, "update": functools.partial(update, apk), "morning": morning,
+             "sleep": sleep, "real": real}
     parts[part](monday, newer)
     no_crashes()
     say("nothing crashed")
