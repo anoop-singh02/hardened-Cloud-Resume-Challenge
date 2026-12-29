@@ -383,6 +383,9 @@ def add_from_the_page(kind):
         return next(iter(near), None)
 
     touch(until(f"a button to add the {kind}", button))
+    until("the home screen's question", lambda: find("Add to home screen|Add automatically"))
+    time.sleep(1)
+    shot(f"add-{kind.split()[1]}")
     tap("Add to home screen|Add automatically")
     until("the page again", lambda: find("Widgets"))
 
@@ -790,7 +793,8 @@ SUN = r"(.*)\. (Switch off|Switch on|Stop|I'm up)"
 
 
 def window(day):
-    return until(f"{day} in the week", lambda: find(f"{day}, .*"))
+    # The switch can say "Today, 24 left", and a tap on that opens the app.
+    return until(f"{day} in the week", lambda: find(f"{day}, (\\d+ alarms? from .*|no alarms|all alarms have gone off)"))
 
 
 def look_at_them(name):
@@ -903,7 +907,8 @@ def a_morning_with_them(monday):
     first_ring(monday + DAY, "a long yes ends the morning")
     travel(1, 0, 1)
     go_home()
-    until("a new day in the week", lambda: find("Today, 25 alarms from 6:00 AM") is not None and find("Monday, .*") is not None)
+    make_sure("today is Tuesday", words(window("Today")) == "Today, 25 alarms from 6:00 AM")
+    make_sure("the week ends with Monday", words(window("Monday")) == "Monday, 25 alarms from 6:00 AM")
     look_at_them("a-day-later")
     say("after midnight the week begins with the new day")
 
@@ -1161,19 +1166,24 @@ def touches(monday, _):
 
 
 def look_at_the_list():
-    for _ in range(2):
-        shell("input keyevent KEYCODE_HOME")
-        time.sleep(2)
+    """The other way to get a widget is the phone's own list, which opens with a finger on an empty place."""
+    go_home()
     touch((540, 1000), hold=1200)
-    time.sleep(3)
-    shot("list-1")
-    for name, pattern in (("list-2", "Widgets"), ("list-3", "Alarm Switch.*")):
-        node = find(pattern)
-        if node is not None:
-            touch(middle(node))
-            time.sleep(4)
-            shot(name)
-    shell("input keyevent KEYCODE_HOME")
+    tap("Widgets")
+    tap("Browse")
+    tap("Alarm Switch", scroll=True)
+    for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
+        def look():
+            node = find(kind)
+            if node is None:
+                shell("input swipe 540 1700 540 1300 400")
+            return node
+
+        until(f"the {kind} in the list", look)
+        time.sleep(1)
+        shot(f"list-{kind.split()[1]}")
+    say("the phone's own list of widgets has all three")
+    go_home()
 
 
 def widgets(monday, _):
