@@ -1,7 +1,7 @@
 name: Alarm Switch
 
 # Tests the alarm app in alarm-switch/. On main it also publishes the version at the top of
-# CHANGES.md, and every phone that has the app then updates itself. See alarm-switch/README.md.
+# CHANGES.md, if the repository has the key to sign it. See alarm-switch/README.md.
 
 on:
   pull_request:
@@ -43,14 +43,14 @@ jobs:
           path: alarm-switch/app/build/pictures
 
   # An update installs itself on a phone that has to ring in the morning, so every version is used
-  # on a real Android first: set, switched, restarted, rung and updated.
+  # on a real Android first: set, switched, restarted, rung, touched by sleepy fingers and updated.
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [home]
+        part: [day, touches, sleep, why]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -82,7 +82,15 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
-        run: python3 why.py "$RUNNER_TEMP/this" ${{ matrix.part }}
+        if: matrix.part != 'why'
+        run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
+      - name: Live through 28 December with version 1.0
+        if: matrix.part == 'why'
+        run: |
+          git fetch --depth 1 origin 73a9ff8687c5a09681c5af88b9d4228d192b060f
+          git worktree add "$RUNNER_TEMP/old" FETCH_HEAD
+          (cd "$RUNNER_TEMP/old/alarm-switch" && ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/)
+          python3 why.py "$RUNNER_TEMP/old/alarm-switch/app/build/publication" "$RUNNER_TEMP/this"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -95,10 +103,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      # Phones only accept updates signed with the key this belongs to.
-      CERTIFICATE: 1240fbe2d8b54556b6d8d28d14a1ba68bf18d5fe2cbb4ff7acd2b0db015dec00
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -106,33 +110,14 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - name: Build and sign
+      - name: Publish, if this version is new
         env:
+          GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.ALARM_SWITCH_KEY }}
         run: |
           if [ -z "$KEY" ]; then
-            echo "::error::The signing key is missing. Add it as the repository secret ALARM_SWITCH_KEY, then run this again."
-            exit 1
-          fi
-          printf %s "$KEY" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/key.p12"
-          ./gradlew :app:publication -Pkey="$RUNNER_TEMP/key.p12"
-          rm "$RUNNER_TEMP/key.p12"
-          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          if ! "$apksigner" verify --print-certs app/build/publication/alarm-switch.apk | grep -q "$CERTIFICATE"; then
-            echo "::error::ALARM_SWITCH_KEY holds a different key, so phones would refuse this version."
-            exit 1
-          fi
-      - name: Publish, if this version is new
-        working-directory: alarm-switch/app/build/publication
-        run: |
-          new=$(jq .code latest.json)
-          old=$(gh release download alarm-switch --pattern latest.json --output - | jq .code || echo 0)
-          if [ "$new" -le "${old:-0}" ]; then
-            echo "::notice::Version $(jq -r .name latest.json) is out already. A new entry in CHANGES.md makes a new version."
+            echo "::notice::This repository has no signing key, so new versions are published by hand. See alarm-switch/README.md."
             exit 0
           fi
-          gh release view alarm-switch > /dev/null 2>&1 || gh release create alarm-switch --latest=false \
-            --title "Alarm Switch" --notes "The newest version of the app in alarm-switch/. Phones that have it update themselves from here."
-          gh release upload alarm-switch --clobber alarm-switch.apk
-          gh release upload alarm-switch --clobber latest.json
-          echo "::notice::Published version $(jq -r .name latest.json)."
+          printf %s "$KEY" > "$RUNNER_TEMP/key.txt"
+          ./publish.sh "$RUNNER_TEMP/key.txt"
