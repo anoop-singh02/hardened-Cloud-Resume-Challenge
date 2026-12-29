@@ -118,6 +118,10 @@ def nodes(anywhere=False):
     return list(ElementTree.fromstring(text[text.index("<"):]).iter("node")) if "<node" in text else []
 
 
+# Android writes the buttons of a notification in capitals.
+STOP = "Stop|STOP"
+
+
 def words(node):
     return node.get("text") or node.get("content-desc") or ""
 
@@ -662,7 +666,7 @@ def restart():
 def answers():
     """What people do to an alarm. Only the last ones leave it ringing."""
     def stop():
-        place = middle(until("Stop", lambda: find("Stop")))
+        place = middle(until("Stop", lambda: find(STOP)))
         touch(place)
         return place
 
@@ -765,7 +769,7 @@ def crash(monday):
     until("the same alarm again", sounding, 60)
     say("an alarm comes back if the app crashes while it rings")
     # On a phone in use, an alarm is a notification over whatever else is on the screen.
-    stop = until("a way to stop it on the screen", lambda: find("Stop", anywhere=True))
+    stop = until("a way to stop it on the screen", lambda: find(STOP, anywhere=True))
     print("    It shows as", "the alarm screen" if "RingActivity" in on_top() else "a notification over the home screen", flush=True)
     shot("2-after-a-crash")
     touch(middle(stop))

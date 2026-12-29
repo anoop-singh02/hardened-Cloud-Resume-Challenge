@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: alarm-switch-${{ github.ref }}
+  group: alarm-switch-app-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

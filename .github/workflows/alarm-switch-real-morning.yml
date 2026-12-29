@@ -1,6 +1,6 @@
 name: Alarm Switch, a real morning
 
-# Temporary: lets all 25 alarms ring on a real Android without ever moving the clock. Two hours.
+# Temporary: lets all 25 alarms ring on a real Android without ever moving the clock. It takes two hours.
 
 on:
   push:
