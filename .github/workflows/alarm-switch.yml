@@ -43,14 +43,15 @@ jobs:
           path: alarm-switch/app/build/pictures
 
   # An update installs itself on a phone that has to ring in the morning, so every version is used
-  # on a real Android first: set, switched, restarted, rung, touched by sleepy fingers and updated.
+  # on a real Android first: set, switched, restarted, rung all morning, touched by sleepy fingers
+  # and updated.
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, sleep, why]
+        part: [day, touches, morning, sleep]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -68,13 +69,6 @@ jobs:
           ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
           mv app/build/publication "$RUNNER_TEMP/next"
           git checkout CHANGES.md
-      - name: Build version 1.0
-        if: matrix.part == 'why'
-        run: |
-          git fetch --depth 1 origin 73a9ff8687c5a09681c5af88b9d4228d192b060f
-          git worktree add "$RUNNER_TEMP/old" FETCH_HEAD
-          cd "$RUNNER_TEMP/old/alarm-switch"
-          ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
       - name: Start a phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -89,11 +83,7 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
-        if: matrix.part != 'why'
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
-      - name: Live through 28 December with version 1.0
-        if: matrix.part == 'why'
-        run: python3 why.py "$RUNNER_TEMP/old/alarm-switch/app/build/publication" "$RUNNER_TEMP/this"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

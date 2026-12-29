@@ -5,6 +5,10 @@
 
 PART says what to try. Each can have an emulator of its own, which saves time.
 
+    morning  Lets all 25 alarms ring, on a silent phone with Do Not Disturb and the battery saver
+             on, and answers each in another way: with one tap, two, a resting thumb, a swipe,
+             a restart or not at all.
+
     day      Sets the alarms, flips the switch on the home screen, restarts the locked phone, lets
              the six o'clock alarm ring over the lock screen, sleeps through the next one, lets the
              app update itself and wakes up to the new version the morning after.
@@ -12,6 +16,8 @@ PART says what to try. Each can have an emulator of its own, which saves time.
     sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
              else the clock is moved, and a phone that sleeps may behave in another way. Then it
              makes the app crash while an alarm rings.
+    real     All 25 alarms again, but without touching the clock. It takes two hours, so it is not
+             part of what every change goes through.
 
 THIS and NEXT are folders made by "gradlew :app:publication -Pupdates=http://10.0.2.2:8123/", the
 second from a higher version. One emulator has to be running. Screenshots go to phone-test/.
@@ -106,8 +112,9 @@ def shot(name):
 # The screen
 
 
-def nodes():
-    text = shell("uiautomator dump /data/local/tmp/screen.xml >/dev/null 2>&1; cat /data/local/tmp/screen.xml; rm -f /data/local/tmp/screen.xml")
+def nodes(anywhere=False):
+    """What is on the screen: in the window on top only, or also in the others, such as a notification over it."""
+    text = shell(f"uiautomator dump {'--windows' if anywhere else ''} /data/local/tmp/screen.xml >/dev/null 2>&1; cat /data/local/tmp/screen.xml; rm -f /data/local/tmp/screen.xml")
     return list(ElementTree.fromstring(text[text.index("<"):]).iter("node")) if "<node" in text else []
 
 
@@ -115,8 +122,8 @@ def words(node):
     return node.get("text") or node.get("content-desc") or ""
 
 
-def find(pattern):
-    return next((node for node in nodes() if re.fullmatch(pattern, words(node))), None)
+def find(pattern, anywhere=False):
+    return next((node for node in nodes(anywhere) if re.fullmatch(pattern, words(node))), None)
 
 
 def tap(pattern, scroll=False, hold=0):
@@ -291,7 +298,20 @@ def add_the_tile():
     until("the tile in Quick Settings", lambda: APP in shell("settings get secure sysui_qs_tiles"))
 
 
+def open_quick_settings():
+    shell("cmd statusbar expand-settings")
+    until("Quick Settings", lambda: find("Alarms"))
+    # They are still sliding in.
+    time.sleep(2)
+
+
 def tap_the_tile():
+    """With a finger, in Quick Settings. A click by command would not close them when a screen opens."""
+    touch(middle(until("the tile", lambda: find("Alarms"))))
+
+
+def click_the_tile():
+    """Without opening Quick Settings, to switch the alarms while something else is on the screen."""
     shell(f"cmd statusbar click-tile {TILE}")
 
 
@@ -310,8 +330,7 @@ def flip_the_widget(monday):
 
 def flip_the_tile(monday):
     add_the_tile()
-    shell("cmd statusbar expand-settings")
-    time.sleep(4)
+    open_quick_settings()
     tap_the_tile()
     first_ring(monday + DAY, "the tile in Quick Settings switches Monday off")
     shot("5-tile-off")
@@ -525,7 +544,7 @@ def restart_the_home_screen(first):
         until("the widget to say so", lambda: find("Off tomorrow"))
         shell(f"am start -W -n {APP}/.ui.MainActivity")
         time.sleep(2)
-        tap_the_tile()
+        click_the_tile()
         until("the switch to be on", lambda: rings()[:1] == [first])
         shell(how)
         time.sleep(3)
@@ -536,17 +555,43 @@ def restart_the_home_screen(first):
 
 def touch_the_tile(wednesday):
     wake_up(2, 6, 0, asleep=False)
-    shell("cmd statusbar expand-settings")
-    time.sleep(4)
-    tap_the_tile()
-    tap_the_tile()
+    open_quick_settings()
+    shot("6-tile-ringing")
+    tile = middle(find("Alarms"))
+    touch(tile)
+    touch(tile)
     until("silence", lambda: not sounding())
     time.sleep(3)
     first_ring(wednesday + 300, "tapping the tile twice leaves 6:05 on")
     tap_the_tile()
     until("the question", lambda: find("Switch off the other 24\\?"))
+    shot("7-tile-question")
     first_ring(wednesday + 300, "a tap on it later only asks")
     tap("Keep them on")
+
+
+def recorded():
+    """Every line of the record that is open, as time and text."""
+    lines = {}
+    while True:
+        seen = [words(node) for node in nodes()]
+        known = len(lines)
+        lines.update(((at, text), None) for at, text in zip(seen, seen[1:]) if re.fullmatch(r"\d+:\d\d(:\d\d)? [AP]M", at))
+        if len(lines) == known:
+            return list(lines)
+        shell("input swipe 500 1700 500 700 600")
+        time.sleep(1)
+
+
+def the_record_is_complete():
+    """After a morning on which every alarm was meant to ring, and to ring on time."""
+    read_the_record("25 alarms rang, 6:00 to 8:00 AM\\.")
+    lines = recorded()
+    print(*(f"    {at}  {text}" for at, text in lines), sep="\n", flush=True)
+    rang = [at for at, text in lines if text.startswith("Rang")]
+    make_sure(f"it lists all 25: {rang}", rang == [alarm(i)[2].removesuffix(" alarm") for i in range(25)])
+    make_sure("none of them was late", not any("late" in text for _, text in lines))
+    say("the record lists all 25 alarms, and none of them was late")
 
 
 def read_the_record(*expected):
@@ -556,10 +601,11 @@ def read_the_record(*expected):
         shell("input swipe 200 1800 200 400 300")
     shot("8-main-screen-below")
     until("the record on the main screen", lambda: find("What happened"))
+    seen = [words(node) for node in nodes()]
     tap(".* alarms? rang.*")
     until("the whole record", lambda: find("Share"))
     shot("9-record")
-    seen = [words(node) for node in nodes()]
+    seen += [words(node) for node in nodes()]
     for line in expected:
         make_sure(f"the record says: {line}", any(re.fullmatch(line, text) for text in seen))
         say(f"the record says: {line}")
@@ -588,6 +634,127 @@ def sleep_until_the_next_one(monday):
     shell("dumpsys battery reset; dumpsys deviceidle unforce")
 
 
+# A whole morning
+
+
+def alarm(i):
+    """The day's alarm number [i] on a clock, as hour and minute, and as the app writes it."""
+    hour, minute = divmod(6 * 60 + 5 * i, 60)
+    return hour, minute, f"{hour}:{minute:02} AM alarm"
+
+
+def until_it_rings(name, seconds):
+    until(f"the {name}", lambda: sounding() and find(name) is not None, seconds)
+    make_sure(f"Android lets the {name} through: {silenced()}", not silenced())
+
+
+def restart():
+    """The way it happens when the phone installs an update of its own: nobody unlocks it after that."""
+    shell("sync")
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device", wait=300)
+    until("Android to start again", lambda: shell("getprop sys.boot_completed") == "1", 300, 3)
+    adb("root")
+    adb("wait-for-device")
+
+
+def answers():
+    """What people do to an alarm. Only the last ones leave it ringing."""
+    def stop():
+        place = middle(until("Stop", lambda: find("Stop")))
+        touch(place)
+        return place
+
+    def twice():
+        touch(stop())
+
+    def often():
+        place = stop()
+        for _ in range(4):
+            touch(place)
+
+    def rest_on_it():
+        touch(stop(), hold=2500)
+
+    def swipe_after_it():
+        x, y = stop()
+        touch((x, y), hold=300, to=(x, y - 900))
+        shell("input keyevent KEYCODE_BACK")
+
+    def in_the_notification():
+        shell("input keyevent KEYCODE_HOME; cmd statusbar expand-notifications")
+        time.sleep(3)
+        stop()
+        shell("cmd statusbar collapse")
+
+    def in_quick_settings():
+        open_quick_settings()
+        tap_the_tile()
+        shell("cmd statusbar collapse")
+
+    def power_button_first():
+        shell("input keyevent KEYCODE_POWER; sleep 1; input keyevent KEYCODE_WAKEUP")
+        time.sleep(1)
+        stop()
+
+    def quieter_first():
+        shell("input keyevent KEYCODE_VOLUME_DOWN; input keyevent KEYCODE_VOLUME_DOWN")
+        stop()
+
+    def nobody():
+        return "it rings on"
+
+    return [stop, twice, often, nobody, rest_on_it, in_the_notification, in_quick_settings, nobody, nobody,
+            swipe_after_it, power_button_first, quieter_first]
+
+
+def whole_morning(monday):
+    add_the_tile()
+    shell("cmd audio set-ringer-mode SILENT; cmd notification set_dnd priority; cmd power set-mode 1")
+    print("    Before it:", shell("settings get global mode_ringer; settings get global zen_mode; settings get global low_power"), flush=True)
+    ways = answers()
+    for i in range(25):
+        hour, minute, name = alarm(i)
+        shell("input keyevent KEYCODE_SLEEP")
+        travel(0, *divmod(hour * 60 + minute - 1, 60), 50)
+        until_it_rings(name, 60)
+        way = ways[i % len(ways)]
+        if way() is None:
+            until("silence", lambda: not sounding())
+            time.sleep(2)
+        following = monday + 300 * (i + 1) if i < 24 else monday + DAY
+        first_ring(following, f"{name}: rings. {way.__name__.replace('_', ' ').capitalize()}. The next one is on")
+        if i == 13:
+            restart()
+            if now() < monday - DAY:
+                travel(0, 7, 6)
+            first_ring(following, "after a restart in the middle of the morning, the next one is still on")
+    shell("cmd notification set_dnd off; cmd power set-mode 0; cmd audio set-ringer-mode NORMAL")
+
+
+def real_morning(monday):
+    """Nothing here touches the phone between two alarms, as asking it anything could keep it awake."""
+    travel(0, 5, 58)
+    shell("cmd audio set-ringer-mode SILENT; cmd notification set_dnd priority")
+    shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle")
+    ahead = monday - now()
+    start = time.monotonic() + ahead
+    ways = answers()
+    for i in range(25):
+        _, _, name = alarm(i)
+        time.sleep(max(0, start + 300 * i - 1 - time.monotonic()))
+        until("a sound", sounding, 20, 0.3)
+        until_it_rings(name, 20)
+        way = ways[i % len(ways)]
+        if way() is None:
+            until("silence", lambda: not sounding())
+        following = monday + 300 * (i + 1) if i < 24 else monday + DAY
+        first_ring(following, f"{name}: rings by itself. {way.__name__.replace('_', ' ').capitalize()}. The next one is on")
+        shell("input keyevent KEYCODE_SLEEP; dumpsys deviceidle force-idle")
+    shell("dumpsys battery reset; dumpsys deviceidle unforce; cmd notification set_dnd off; cmd audio set-ringer-mode NORMAL")
+
+
 def crash(monday):
     """Nothing like this should ever happen, but if it does, it must not cost the rest of the morning."""
     shell("settings put global hide_error_dialogs 1")
@@ -597,8 +764,11 @@ def crash(monday):
     until("the app to be back", lambda: shell(f"pidof {APP}") not in ("", before), 60)
     until("the same alarm again", sounding, 60)
     say("an alarm comes back if the app crashes while it rings")
-    until("the alarm screen", lambda: "RingActivity" in on_top())
-    tap("Stop")
+    # On a phone in use, an alarm is a notification over whatever else is on the screen.
+    stop = until("a way to stop it on the screen", lambda: find("Stop", anywhere=True))
+    print("    It shows as", "the alarm screen" if "RingActivity" in on_top() else "a notification over the home screen", flush=True)
+    shot("2-after-a-crash")
+    touch(middle(stop))
     until("silence", lambda: not sounding())
     first_ring(monday + 900, "6:15 is next")
     wake_up(0, 6, 15)
@@ -634,6 +804,21 @@ def touches(monday, _):
         "Rang for .*, stopped in Quick Settings\\.",
         "Rang for .*, stopped on the widget\\.",
     )
+    tap("Share")
+    until("the ways to share it", lambda: "hooser" in on_top())
+    say("the record can be sent to somebody")
+    shell("input keyevent KEYCODE_HOME")
+
+
+def morning(monday, _):
+    whole_morning(monday)
+    the_record_is_complete()
+
+
+def real(monday, _):
+    add_the_tile()
+    real_morning(monday)
+    the_record_is_complete()
 
 
 def sleep(monday, _):
@@ -647,7 +832,8 @@ def main():
     part, this, newer = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     prepare()
     monday = set_the_alarms(this / "alarm-switch.apk")
-    {"day": day, "touches": touches, "sleep": sleep}[part](monday, newer)
+    parts = {"day": day, "touches": touches, "morning": morning, "sleep": sleep, "real": real}
+    parts[part](monday, newer)
     no_crashes()
     say("nothing crashed")
 
