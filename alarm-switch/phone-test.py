@@ -247,6 +247,12 @@ def painted(node, colour):
     return max(abs(a - b) for a, b in zip(bytes.fromhex(seen[0]), bytes.fromhex(colour))) < 6
 
 
+def read_the_clock(page):
+    """The phone's own clock at the top left has to be white on something dark, and dark on something bright."""
+    seen = [sum(dot) for dot in picture_of((40, 10, 130, 70)).dots()]
+    make_sure(f"{page}: the clock at the top can be read", max(seen) - min(seen) > 400)
+
+
 def on_top():
     return shell("dumpsys activity activities | grep topResumedActivity")
 
@@ -1146,6 +1152,7 @@ def look_at_the_list():
 
 
 def widgets(monday, _):
+    read_the_clock("the main screen")
     tap("Choose a widget", scroll=True)
     everything = 0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:])
     for i in range(4):
@@ -1153,6 +1160,7 @@ def widgets(monday, _):
         picture_of(everything).save(f"page-{i}")
     time.sleep(4)
     shot("page")
+    read_the_clock("the page of widgets")
     for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
         add_from_the_page(kind)
     tap("Back")
@@ -1166,7 +1174,6 @@ def widgets(monday, _):
     start_the_home_screen_again()
     look_at_the_list()
     a_morning_with_them(monday)
-    print(shell("logcat -d -s AlarmSwitch | grep FILM"))
 
 
 def update(monday, newer):

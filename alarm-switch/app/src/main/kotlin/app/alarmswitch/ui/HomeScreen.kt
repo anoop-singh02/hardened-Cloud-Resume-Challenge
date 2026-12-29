@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -192,12 +192,16 @@ internal fun HomeScreen(
     }
 }
 
-/** The status bar sits on the lit panel, where white icons would vanish. */
+/** The status bar sits on the lit panel, where white icons would vanish. On every other page dark ones would. */
 @Composable
 private fun DarkStatusIcons(dark: Boolean) {
     val view = LocalView.current
     val window = LocalActivity.current?.window ?: return
-    SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = dark }
+    DisposableEffect(window, view, dark) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.isAppearanceLightStatusBars = dark
+        onDispose { bars.isAppearanceLightStatusBars = false }
+    }
 }
 
 /** Lets go of whatever scrolls up to the status bar, so the big time does not get mixed up with the small one there. */
