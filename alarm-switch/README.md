@@ -76,13 +76,15 @@ takes its place. So a film can fail and nothing is lost: not a tap, not an alarm
 picture. And before anybody sees one, the app plays them to itself. If they come out wrong on this
 phone, its widgets stand still.
 
-Three rules hold everywhere:
+Four rules hold everywhere:
 
 - The switch changes exactly the alarms it shows, never others.
 - An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
   turned down, or with its sound file gone.
 - Once a morning has begun, nothing switches off the rest of it without asking. Whoever stops the
   first alarm is half asleep, and may touch the same place twice.
+- The alarm screen is dark and leaves the brightness to the phone, however loud the alarm has got. It
+  is the first thing somebody sees who was asleep a moment ago.
 
 The app also keeps a record of what rang and of who switched off what, where and when. Its page
 "What happened" is the first place to look if somebody overslept.

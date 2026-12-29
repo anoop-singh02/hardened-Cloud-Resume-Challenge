@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -288,7 +289,7 @@ private fun Versions() {
                     color = shades.moon, style = Type.body,
                 )
             }
-            Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 if (!allowed) PillButton("Allow", { context.open(updates.askToBeAllowed()) }, strong = true)
                 when (val at = progress) {
                     is Progress.Ready -> PillButton("Install now", { updates.installNow(at.release) }, strong = allowed)

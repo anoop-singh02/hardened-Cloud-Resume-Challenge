@@ -34,8 +34,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -225,10 +223,7 @@ private fun StairsEditor(set: AlarmSet, slots: List<Slot>, words: Wording, onLea
         )
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, top = 20.dp, end = 16.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).clearAndSetSemantics {}) {
-                BasicText(
-                    headline, style = Type.title.copy(color = shades.ink), maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 34.sp, stepSize = 1.sp),
-                )
+                OneLine(headline, shades.ink, Type.title.copy(fontSize = 34.sp))
                 Text(detail, Modifier.padding(top = 2.dp), color = shades.inkSoft, style = Type.strong.copy(fontSize = 15.sp))
             }
             if (slot != null && slots.size > 1) {
@@ -277,10 +272,7 @@ private fun TimeField(label: String, time: String, modifier: Modifier, onClick: 
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Text(label, color = shades.moonSoft, style = Type.small)
-        BasicText(
-            time, style = Type.title.copy(color = shades.moon), maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 28.sp, stepSize = 1.sp),
-        )
+        OneLine(time, shades.moon, Type.title)
     }
 }
 

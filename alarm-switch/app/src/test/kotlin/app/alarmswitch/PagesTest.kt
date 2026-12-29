@@ -2,14 +2,18 @@ package app.alarmswitch
 
 import android.content.Intent
 import android.os.Build
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.SemanticsMatcher.Companion.keyIsDefined
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
+import app.alarmswitch.core.keepOff
 import app.alarmswitch.ui.MainActivity
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -55,43 +59,68 @@ class PagesTest {
         assertEquals(false, darkClock(), "the main page while it is dark")
     }
 
-    /** Every text on the page that is cut off, or broken in the middle of a word. */
-    private fun cutOff(): List<String> {
-        compose.waitForIdle()
-        return compose.onAllNodes(keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
-            val text = buildList { node.config[SemanticsActions.GetTextLayoutResult].action!!(this) }.singleOrNull() ?: return@mapNotNull null
-            val words = text.layoutInput.text.text
-            val broken = (0 until text.lineCount - 1).map(text::getLineEnd).any { words[it - 1].isLetterOrDigit() && words[it].isLetterOrDigit() }
-            val lines = 0 until text.lineCount
-            val fits = !text.multiParagraph.didExceedMaxLines && lines.all { text.getLineRight(it) - text.getLineLeft(it) <= node.size.width + 2 } &&
-                text.getLineBottom(lines.last) <= node.size.height + 2
-            words.takeIf { broken || !fits }
-        }
+    private fun nothingIsCutOff() {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+
+        fun look(page: String) = assertEquals(emptyList(), compose.unreadable(), page)
+        fun open(text: String) = compose.onAllNodesWithText(text).onFirst().performScrollTo().performClick()
+        fun tap(what: String) = compose.onNodeWithContentDescription(what).performClick()
+        fun answer(text: String) = compose.onNodeWithText(text).performClick()
+
+        look("the very first page")
+        night.with(MORNING)
+        look("the main page")
+        night.alarms.switch(false)
+        look("the main page while they are off")
+        night.alarms.change { now, _ -> keepOff(now) }
+        look("the main page while they are off for good")
+        night.alarms.switch(true)
+        tap("Settings")
+        look("settings")
+        tap("Back")
+        open("Choose a widget")
+        look("widgets")
+        tap("Back")
+
+        open("Switch off until a date")
+        look("the calendar")
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("First day your alarms should ring again"))).assertExists()
+        answer("Cancel")
+        open("Add more alarms")
+        look("new alarms")
+        open("First alarm")
+        // The clock is Android's own. It draws these two a little larger than their buttons.
+        assertEquals(emptyList(), compose.unreadable() - setOf("AM", "PM"), "the clock")
+        answer("Cancel")
+        tap("Close")
+        open("6:00 to 8:00 AM")
+        look("a set")
+        tap("Delete these alarms")
+        look("deleting it")
+        answer("Cancel")
+        tap("Close")
+
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        look("the main page while a morning is under way")
+        tap("Alarms for today")
+        look("the question")
+        answer("Keep them on")
+        open("The 6:00 AM alarm rang.")
+        look("what happened")
     }
 
     @Test
-    fun `nothing is cut off with the largest letters`() {
-        RuntimeEnvironment.setFontScale(2f)
-        compose.activityRule.scenario.recreate()
-        assertEquals(emptyList(), cutOff(), "the very first page")
-        night.with(MORNING)
-        assertEquals(emptyList(), cutOff(), "the main page")
-        night.alarms.switch(false)
-        assertEquals(emptyList(), cutOff(), "the main page while they are off")
-        night.alarms.switch(true)
+    fun `nothing is cut off with the largest letters`() = nothingIsCutOff()
 
-        fun visit(page: String, close: String, open: () -> Unit) {
-            open()
-            assertEquals(emptyList(), cutOff(), page)
-            compose.onNodeWithContentDescription(close).performClick()
-        }
-        visit("settings", "Back") { compose.onNodeWithContentDescription("Settings").performClick() }
-        visit("widgets", "Back") { compose.onNodeWithText("Choose a widget").performScrollTo().performClick() }
-        visit("new alarms", "Close") { compose.onNodeWithText("Add more alarms").performScrollTo().performClick() }
-        night.nextRing()
-        night.tap(TapReceiver.STOP)
-        visit("what happened", "Back") { compose.onNodeWithText("rang", substring = true).performScrollTo().performClick() }
-    }
+    @Test
+    @Config(sdk = [37], qualifiers = "w320dp-h714dp")
+    fun `nor if everything is as large as it can be`() = nothingIsCutOff()
+
+    @Test
+    @Config(sdk = [37], qualifiers = "w918dp-h411dp-land")
+    fun `nor on a phone that lies on its side`() = nothingIsCutOff()
 
     @Test
     fun `what is shared says all that helps to find out what went wrong`() {

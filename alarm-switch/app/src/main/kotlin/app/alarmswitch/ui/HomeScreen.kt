@@ -492,6 +492,8 @@ private fun ChooseReturn(today: LocalDate, onPick: (LocalDate) -> Unit, onClose:
     ) {
         DatePicker(
             state,
+            // On a phone that lies on its side, a month is higher than the screen.
+            Modifier.verticalScroll(rememberScrollState()),
             title = {
                 Text(
                     "First day your alarms should ring again", Modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp),
