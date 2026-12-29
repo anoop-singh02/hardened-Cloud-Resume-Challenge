@@ -741,6 +741,19 @@ def blacks(picture):
 
 def watch(name, place, area):
     """Taps at [place] and makes sure that the widget in [area] moves the way it should."""
+    # This phone needs up to half a second for a picture, and a day of the week changes faster than that.
+    # If no picture has caught it on its way, it goes back and does the same again.
+    for again in range(6):
+        if again:
+            touch(place)
+            time.sleep(4)
+        if plays(name, place, area):
+            return say(f"{name}: it moves, comes to rest after less than two seconds, and nothing jumps")
+    make_sure(f"{name}: it moves", False)
+
+
+def plays(name, place, area):
+    """Makes sure that nothing is wrong with what follows a tap, and says whether any of the pictures shows it on its way."""
     (_, before), *moving, (_, after) = film(place, area)
     make_sure(f"{name}: something changes", difference(before, after) > 20)
     from_before = [difference(picture, before) for _, picture in moving]
@@ -751,11 +764,10 @@ def watch(name, place, area):
     between = [i for i, (a, b) in enumerate(zip(from_before, from_after)) if a > 10 and b > 10]
     strip = [before, *(moving[i][1] for i in between), after]
     Picture([row for picture in strip for row in [*picture.rows, *[bytes(4 * before.width)] * 12]]).save(name)
-    make_sure(f"{name}: it moves", between)
     make_sure(f"{name}: all of it can be played", all(blacks(picture) < max(blacks(before), blacks(after)) + 100 for _, picture in moving))
     rest = [b for (at, _), b in zip(moving, from_after) if at > begins + 2]
     make_sure(f"{name}: it ends like the picture that stays", rest and max(rest) < 15)
-    say(f"{name}: it moves, comes to rest after less than two seconds, and nothing jumps")
+    return bool(between)
 
 
 def area_of(widget):
