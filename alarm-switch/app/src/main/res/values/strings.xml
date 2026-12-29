@@ -3,7 +3,7 @@
     <string name="widget_name">Alarm switch</string>
     <string name="widget_description">Turns all your alarms on or off with one tap</string>
     <string name="sun_name">Alarm sun</string>
-    <string name="sun_description">The same switch as a sun: one ray for each alarm, and a moon when they\'re off</string>
+    <string name="sun_description">The same switch as a sun, with a ray for each alarm</string>
     <string name="week_name">Alarm week</string>
     <string name="week_description">The next seven days. Tap a day to switch its alarms off or on</string>
     <string name="tile_name">Alarms</string>
