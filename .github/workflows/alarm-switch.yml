@@ -34,6 +34,15 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          # Tests need parts that phones do not, so they keep what they downloaded to themselves.
+          cache-dependency-path: |
+            alarm-switch/gradle/libs.versions.toml
+            alarm-switch/gradle/wrapper/gradle-wrapper.properties
+            alarm-switch/app/src/test/resources/robolectric.properties
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('alarm-switch/gradle/libs.versions.toml', 'alarm-switch/app/src/test/resources/robolectric.properties') }}
       - run: ./gradlew test
       - name: Make sure that what phones install was made from this source
         run: |
@@ -72,6 +81,9 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          cache-dependency-path: |
+            alarm-switch/gradle/libs.versions.toml
+            alarm-switch/gradle/wrapper/gradle-wrapper.properties
       - name: Build this version, and a newer one for it to find
         run: |
           ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
