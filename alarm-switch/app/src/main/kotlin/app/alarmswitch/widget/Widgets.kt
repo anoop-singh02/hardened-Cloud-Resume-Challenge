@@ -186,9 +186,9 @@ internal object Widgets {
         val scene = alarms.book.value.scene(Time.now(), ZoneId.systemDefault(), context.wording())
         if (SDK_INT < VANILLA_ICE_CREAM || scene.face.why == Why.EMPTY || scene.morning) return
         for (kind in Kind.entries) {
-            val views = kind.drawing(context, scene, alarms.palette()).draw(kind.usualSize).views
+            val preview = kind.drawing(context, scene, alarms.palette()).preview()
             // Android allows this about twice an hour, and otherwise keeps the picture it has.
-            manager.setWidgetPreview(ComponentName(context, kind.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)
+            manager.setWidgetPreview(ComponentName(context, kind.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview)
         }
     }
 

@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
+import android.os.UserHandle
 import android.service.quicksettings.TileService
 import android.util.SizeF
 import android.view.View
@@ -52,6 +53,18 @@ class PhoneWidgets : ShadowAppWidgetManager() {
     /** Android counts these. */
     @Implementation
     fun noteAppWidgetTapped(id: Int) = Unit
+
+    /** For the list of widgets. The usual stand-in has only one for all of them. */
+    private val pictures = mutableMapOf<ComponentName, RemoteViews>()
+
+    @Implementation
+    public override fun setWidgetPreview(name: ComponentName, categories: Int, picture: RemoteViews): Boolean {
+        pictures[name] = picture
+        return true
+    }
+
+    @Implementation
+    public override fun getWidgetPreview(name: ComponentName, profile: UserHandle?, category: Int): RemoteViews? = pictures[name]
 
     companion object {
         var broken = false

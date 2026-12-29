@@ -34,6 +34,8 @@ internal class WeekDrawing(context: Context, scene: Scene, palette: Palette) : W
         for (day in week.take((size.width / 42).toInt().coerceAtLeast(1))) add(R.id.days, sheet(R.layout.widget_day) { window(day) })
     }
 
+    override fun preview(): RemoteViews = draw(Kind.WEEK.usualSize).views
+
     private fun Sheet.window(day: DayFace) {
         val colours = colours(day)
         views.setInt(R.id.window, "setBackgroundResource", if (day.state == DayState.NONE) R.drawable.window_empty else R.drawable.pill)

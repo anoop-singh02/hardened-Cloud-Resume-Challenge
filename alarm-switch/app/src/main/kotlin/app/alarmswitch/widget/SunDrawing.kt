@@ -41,9 +41,18 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
     override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =
         SunFilm(context, before as SunDrawing, this).at(size, since)
 
-    override fun draw(size: SizeF): Sheet = sheet(R.layout.widget_sun) {
+    override fun draw(size: SizeF): Sheet {
         // The home screen may give it a little less height than it has said, and a circle must not be cut off.
         val width = min(size.width, size.height * 0.96f)
+        return draw(width, once(width) { picture(width) })
+    }
+
+    override fun preview(): RemoteViews {
+        val picture = picture(PREVIEWS.last())
+        return RemoteViews(PREVIEWS.associate { SizeF(it, it) to draw(it, picture).views })
+    }
+
+    private fun draw(width: Float, picture: Bitmap): Sheet = sheet(R.layout.widget_sun) {
         fun box(id: Int, w: Float, h: Float) {
             views.setViewLayoutWidth(id, w * width, COMPLEX_UNIT_DIP)
             views.setViewLayoutHeight(id, h * width, COMPLEX_UNIT_DIP)
@@ -55,7 +64,7 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         // The words keep clear of the moon.
         val aside = if (shines) 0f else 2 * Sun.SHADE_X * width * context.resources.displayMetrics.density
         views.setViewPadding(R.id.words, aside.roundToInt(), 0, 0, 0)
-        views.setImageViewBitmap(R.id.stairs, once(width) { picture(width) })
+        views.setImageViewBitmap(R.id.stairs, picture)
 
         val (above, word, below) = words()
         // Between a finger and a thumb there is only room for one word.
@@ -109,6 +118,11 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         Step.State.RINGS -> palette.lit
         Step.State.PASSED -> palette.lit.faded(PASSED * 0.6f)
         Step.State.OFF -> palette.offTrack
+    }
+
+    private companion object {
+        /** From two narrow columns to two wide ones. */
+        val PREVIEWS = listOf(92f, 102f, 113f, 125f, 138f, 152f, 168f, 186f)
     }
 }
 

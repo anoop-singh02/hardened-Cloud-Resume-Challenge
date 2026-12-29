@@ -20,6 +20,9 @@ internal abstract class WidgetDrawing(protected val context: Context, val scene:
     /** How it looks. */
     abstract fun draw(size: SizeF): Sheet
 
+    /** The same for a list of widgets, which does not say how much room there is. */
+    abstract fun preview(): RemoteViews
+
     /** How it comes to look like this. [before] is the same kind of widget, as it looked until now. */
     @RequiresApi(BAKLAVA)
     abstract fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews

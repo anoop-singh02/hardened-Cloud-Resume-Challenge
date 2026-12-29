@@ -19,7 +19,9 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.view.descendants
 import app.alarmswitch.core.Colour
 import app.alarmswitch.core.DayState
 import app.alarmswitch.core.Where
@@ -88,7 +90,6 @@ class WidgetsTest {
         )
 
         fun show(size: SizeF) {
-            fun pixels(dp: Float) = (dp * screen.resources.displayMetrics.density).roundToInt()
             view.layoutParams = FrameLayout.LayoutParams(pixels(size.width), pixels(size.height))
             pass(FRAME)
         }
@@ -137,6 +138,8 @@ class WidgetsTest {
     }
 
     private val FRAME = 16L
+
+    private fun pixels(dp: Float) = (dp * screen.resources.displayMetrics.density).roundToInt()
 
     private fun pass(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
 
@@ -266,6 +269,35 @@ class WidgetsTest {
         assertEquals(listOf(null, null, null), pictures())
         night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
         pictures().forEach { assertNotNull(it?.sent()?.apply(night.app, null)) }
+    }
+
+    /** A widget in that list, at a size that only the home screen knows. */
+    private fun listed(kind: Kind, size: SizeF): View {
+        val name = ComponentName(night.app, kind.provider)
+        val picture = AppWidgetManager.getInstance(night.app).getWidgetPreview(name, null, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
+        val view = AppWidgetHostView(screen)
+        view.setAppWidget(-1, AppWidgetProviderInfo().also { ReflectionHelpers.setField(it, "providerInfo", night.app.packageManager.getReceiverInfo(name, 0)) })
+        view.setPadding(0, 0, 0, 0)
+        view.updateAppWidget(picture!!.sent())
+        screen.setContentView(view, FrameLayout.LayoutParams(pixels(size.width), pixels(size.height)))
+        pass(FRAME)
+        return view
+    }
+
+    @Test
+    fun `nothing is cut off in that list, however much room there is`() {
+        night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
+        for (width in 100..260 step 8) for (height in listOf(0.95f, 1.3f, 1.9f)) {
+            val view = listed(Kind.SUN, SizeF(width.toFloat(), width * height))
+            val sun = view.findViewById<View>(R.id.flip)
+            val room = minOf(view.width, view.height)
+            assertTrue(sun.width == sun.height && sun.width <= room + pixels(1f), "$width: $room, ${sun.width} x ${sun.height}")
+            assertTrue(sun.width > 0.88f * minOf(room, pixels(186f)), "$width: $room, only ${sun.width}")
+        }
+        for (kind in listOf(Kind.SWITCH, Kind.WEEK)) for (width in 320..420 step 10) {
+            val words = (listed(kind, SizeF(width.toFloat(), 90f)) as ViewGroup).descendants.filterIsInstance<TextView>().filter { it.isShown }.toList()
+            assertTrue(words.size > 1 && words.all { it.layout.getEllipsisCount(0) == 0 }, "$kind, $width: ${words.map { it.text }}")
+        }
     }
 
     @Test

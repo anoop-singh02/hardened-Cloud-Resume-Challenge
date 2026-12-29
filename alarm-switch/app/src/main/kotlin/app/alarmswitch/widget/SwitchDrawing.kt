@@ -52,6 +52,8 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
         else -> tall(size)
     }
 
+    override fun preview(): RemoteViews = draw(Kind.SWITCH.usualSize).views
+
     /** How much of the height the loudest step takes up. */
     private fun reach(size: SizeF): Float = when {
         size.width < 110 -> 0.4f
