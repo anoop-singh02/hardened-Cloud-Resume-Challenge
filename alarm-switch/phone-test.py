@@ -986,8 +986,10 @@ def install_it_now(apk, folder, allow_first):
     monday = set_the_alarms(apk)
 
     def allow():
-        tap("Allow from this source")
+        # Up to Android 16 it is a switch.
+        tap("Always allow|Allow from this source")
         until("Android to allow it", lambda: ": allow" in shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES"), 10)
+        shot("4-allowed")
         if "settings" in on_top():
             shell("input keyevent KEYCODE_BACK")
 
@@ -1005,9 +1007,13 @@ def install_it_now(apk, folder, allow_first):
         tap("Install now", scroll=True)
         if not allow_first:
             until("Android's question", lambda: APP not in on_top(), 60)
-            shot("4-question")
-            tap("Settings")
-            allow()
+            time.sleep(1)
+            shot("5-question")
+            if find("Settings") is not None:
+                tap("Settings")
+                allow()
+                time.sleep(1)
+                shot("5-question-again")
             tap("Update|Install")
         until("the new version", lambda: version() == newer["code"], 90, 3)
     way = "" if allow_first else ", also if Android has to be asked on the way,"
@@ -1022,7 +1028,7 @@ def install_it_now(apk, folder, allow_first):
     shell(f"am start -W -n {APP}/.ui.MainActivity")
     tap("Settings")
     until("its number in the settings", number)
-    shot("5-settings")
+    shot("6-settings")
     say("and the settings say so")
 
 
