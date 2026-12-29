@@ -1,12 +1,15 @@
 package app.alarmswitch
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher.Companion.keyIsDefined
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,10 +61,15 @@ class RingScreenTest {
         assertTrue(apart < 3, "$actual is not where $expected was")
     }
 
-    /** The screen that has this button or says this. */
+    /** The screen that has this button or says this. Everything on it can be seen at once, because nobody looks for more half asleep. */
     private fun look(text: String) {
         button(text).assertExists()
         assertEquals(emptyList(), compose.unreadable(), "the screen with \"$text\"")
+        val screen = compose.onRoot().fetchSemanticsNode().size.height
+        for (node in compose.onAllNodes(keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val place = node.layoutInfo.coordinates.let { it.findRootCoordinates().localBoundingBoxOf(it, clipBounds = false) }
+            assertTrue(place.top >= 0 && place.bottom <= screen, "${node.config[SemanticsProperties.Text]} is off the screen with \"$text\": $place")
+        }
     }
 
     private fun aMorning() {
