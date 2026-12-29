@@ -9,13 +9,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.Rect
+import android.graphics.RectF
 import android.media.AudioManager
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.SizeF
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.core.graphics.createBitmap
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Occurrence
@@ -52,18 +61,22 @@ val MORNING = AlarmSet(id = 0, start = 6 * 60, end = 8 * 60, every = 5, days = W
 fun june(day: Int, hour: Int, minute: Int = 0, second: Int = 0): Instant =
     LocalDateTime.of(2026, 6, day, hour, minute, second).atZone(NEW_YORK).toInstant()
 
-/**
- * How many pixels in a thousand look different. It leaves out the round corners of a widget, which
- * Android cuts off only when it really draws on a screen.
- */
-fun difference(a: Bitmap, b: Bitmap): Float {
-    val corner = 60
-    var different = 0
-    for (y in 0 until a.height) for (x in 0 until a.width) {
-        if ((x < corner || x >= a.width - corner) && (y < corner || y >= a.height - corner)) continue
-        val (p, q) = a.getPixel(x, y) to b.getPixel(x, y)
-        if (listOf(16, 8, 0).any { abs((p shr it and 255) - (q shr it and 255)) > 40 }) different++
+/** What somebody would see of a widget in this view. Android cuts off round corners only when it draws on a screen. */
+fun ViewGroup.picture(): Bitmap = createBitmap(width, height).also { picture ->
+    val canvas = Canvas(picture)
+    draw(canvas)
+    getChildAt(0)?.takeIf { it.clipToOutline }?.let { widget ->
+        val outline = Outline().also { widget.outlineProvider.getOutline(widget, it) }
+        val box = Rect().also(outline::getRect)
+        canvas.clipOutPath(Path().apply { addRoundRect(RectF(box), outline.radius, outline.radius, Path.Direction.CW) })
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
     }
+}
+
+/** How many pixels in a thousand look different. */
+fun difference(a: Bitmap, b: Bitmap): Float {
+    fun Bitmap.all() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+    val different = a.all().zip(b.all()).count { (p, q) -> listOf(24, 16, 8, 0).any { abs((p ushr it and 255) - (q ushr it and 255)) > 40 } }
     return different * 1000f / (a.width * a.height)
 }
 
@@ -90,6 +103,8 @@ class Night(private val start: Instant) : ExternalResource() {
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
         PhoneWidgets.broken = false
         PhoneWidgets.shows = { _, _ -> }
+        PhoneFilms.makes = true
+        PhoneFilms.shows = true
         PhoneAudio.listens = { service?.let { !shadowOf(it.get()).isForegroundStopped } == true }
         startApp()
     }
@@ -153,7 +168,8 @@ class Night(private val start: Instant) : ExternalResource() {
     /** Lets everything that is waiting for its turn happen, and says which alarm is going off afterwards. */
     fun settle(): Occurrence? {
         val main = shadowOf(Looper.getMainLooper())
-        main.idle()
+        // While something on the screen waits to be drawn, Android holds back everything else.
+        main.idleFor(Duration.ofMillis(20))
         endService()
         while (true) {
             val intent = shadowOf(app).nextStartedService ?: break
@@ -244,7 +260,7 @@ class Night(private val start: Instant) : ExternalResource() {
     /** A widget as a home screen shows it at [now]. */
     internal fun widget(size: SizeF, now: Instant = Time.now(), ringing: String? = null, kind: Kind = Kind.SWITCH): FrameLayout {
         val scene = alarms.book.value.scene(now, NEW_YORK, app.wording()).copy(ringing = ringing)
-        val views = kind.drawing(app, scene, alarms.palette()).draw(size)
+        val views = kind.drawing(app, scene, alarms.palette()).draw(size).views
         val density = app.resources.displayMetrics.density
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val frame = FrameLayout(screen)

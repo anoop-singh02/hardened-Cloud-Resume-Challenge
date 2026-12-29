@@ -6,15 +6,17 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.SizeF
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
@@ -25,7 +27,7 @@ import app.alarmswitch.core.week
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.Widgets
-import java.time.LocalDate
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
@@ -41,12 +43,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 
 /** What happens on the home screen: when its widgets move, when they had better not, and what a tap does. */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36, 37])
 class WidgetsTest {
     @get:Rule val night = Night(june(7, 21, 10))
 
@@ -78,23 +84,31 @@ class WidgetsTest {
         fun show(size: SizeF) {
             fun pixels(dp: Float) = (dp * screen.resources.displayMetrics.density).roundToInt()
             view.layoutParams = FrameLayout.LayoutParams(pixels(size.width), pixels(size.height))
-            ShadowLooper.idleMainLooper()
+            pass(FRAME)
         }
 
         fun draw(views: RemoteViews) {
             pictures++
             view.updateAppWidget(views)
-            ShadowLooper.idleMainLooper()
+            pass(FRAME)
         }
 
-        val moves: Boolean get() = view.findViewById<ViewGroup>(R.id.film).childCount > 0
+        val moves: Boolean get() = view.getChildAt(0)::class.simpleName == "RemoteComposePlayer"
 
-        fun picture(): Bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+        fun picture(): Bitmap = view.picture()
 
-        fun tap(find: View.() -> View = { findViewById(R.id.flip) }) {
-            assertTrue(view.find().performClick())
+        /** A finger comes down here, and nothing else is known about the place: the widget may be a film. */
+        fun tap(x: Float = 0.5f, y: Float = 0.5f) {
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                view.dispatchTouchEvent(MotionEvent.obtain(time, time, action, x * view.width, y * view.height, 0))
+            }
+            pass(3 * FRAME)
             night.settle()
         }
+
+        /** A finger on one of the seven days. Today is the first. */
+        fun tapDay(index: Int) = tap(x = (index + 0.5f) / 7)
     }
 
     private fun place(kind: Kind, vararg sizes: SizeF = arrayOf(kind.usualSize)) = Placed(kind, sizes.toList())
@@ -108,9 +122,14 @@ class WidgetsTest {
 
     @Before
     fun setUp() {
+        // Otherwise the stand-in for Android's drawing plays a film to its end in no time.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(FRAME))
         PhoneWidgets.shows = { id, views -> placed[id]?.draw(views.sent()) }
         night.with(MORNING)
     }
+
+    private val FRAME = 16L
 
     private fun pass(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
 
@@ -132,7 +151,7 @@ class WidgetsTest {
     fun `the picture that stays is the one the film ended with`() {
         for (widget in Kind.entries.map { place(it) }) {
             switch(false)
-            repeat(60) { pass(16); widget.picture() }
+            repeat(120) { pass(FRAME); widget.picture() }
             val end = widget.picture()
             assertTrue(widget.moves)
             pass(3000)
@@ -148,16 +167,16 @@ class WidgetsTest {
         for (widget in Kind.entries.map { place(it) }) {
             switch(false)
             fun View.all(): List<View> = listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
-            val views = widget.view.findViewById<View>(R.id.film).all()
-            fun frames(millis: Int) = (0 until millis step 16).count {
+            val views = widget.view.all()
+            fun drawn(frames: Int) = (0 until frames).count {
                 views.forEach { shadowOf(it).clearWasInvalidated() }
-                pass(16)
+                pass(FRAME)
                 widget.picture()
                 views.any { shadowOf(it).wasInvalidated() }
             }
-            assertTrue(frames(480) > 0)
-            frames(480)
-            assertEquals(0, frames(640))
+            val all = (0 until 14).map { drawn(10) }
+            assertTrue(all[0] > 5)
+            assertEquals(0, all.last())
             pass(3000)
             switch(true)
             pass(3000)
@@ -247,7 +266,7 @@ class WidgetsTest {
         val sun = place(Kind.SUN)
         val week = place(Kind.WEEK)
         // Thursday is of no interest to the sun.
-        week.tap { day(4) }
+        week.tapDay(4)
         assertTrue(week.moves)
         assertFalse(sun.moves)
     }
@@ -271,13 +290,23 @@ class WidgetsTest {
     @Test
     fun `nothing moves before Android 16`() {
         val widget = place(Kind.SWITCH)
+        val sdk = Build.VERSION.SDK_INT
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.VANILLA_ICE_CREAM)
         try {
             switch(false)
         } finally {
-            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.BAKLAVA)
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
         }
         assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `nothing moves for someone who finds their way by touch`() {
+        val widget = place(Kind.WEEK)
+        shadowOf(night.app.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        switch(false)
+        assertFalse(widget.moves)
+        assertEquals("Off", widget.view.findViewById<ViewGroup>(R.id.days).getChildAt(1).stateDescription)
     }
 
     @Test
@@ -316,19 +345,63 @@ class WidgetsTest {
         assertTrue(difference(before, widget.picture()) > 20)
     }
 
-    @Test
-    fun `only the size that can be seen moves`() {
-        val (upright, wide) = SizeF(373f, 98f) to SizeF(640f, 80f)
-        val widget = place(Kind.SWITCH, upright, wide)
+    /** Switches the alarms off on a phone that has trouble with films, and looks whether every widget shows that. */
+    private fun switchOffPlainly() {
+        val all = Kind.entries.map { place(it) }
+        val before = all.map { it.picture() }
         switch(false)
-        assertTrue(widget.moves)
-        widget.show(wide)
-        assertFalse(widget.moves)
-        widget.show(upright)
-        assertTrue(widget.moves)
+        assertTrue(all.none { it.moves })
+        all.zip(before).forEach { (widget, picture) -> assertTrue(difference(picture, widget.picture()) > 20) }
+        assertTrue(night.record().none { "failed" in it })
     }
 
-    private fun View.day(index: Int): View = findViewById<ViewGroup>(R.id.days).getChildAt(index)
+    @Test
+    fun `on a phone without films, the new picture is there all the same`() {
+        PhoneFilms.makes = false
+        switchOffPlainly()
+    }
+
+    @Test
+    fun `if Android does not take a film, the new picture is there all the same`() {
+        val takes = PhoneWidgets.shows
+        PhoneWidgets.shows = { id, views -> if (views.isFilm) throw IllegalArgumentException("No films") else takes(id, views) }
+        switchOffPlainly()
+    }
+
+    @Test
+    fun `a film has the size that can be seen, and after it there are all sizes again`() {
+        val (upright, wide) = SizeF(373f, 98f) to SizeF(640f, 80f)
+        val widget = place(Kind.SWITCH, upright, wide)
+        for ((on, held, size) in listOf(Triple(false, "+port", upright), Triple(true, "+land", wide))) {
+            RuntimeEnvironment.setQualifiers(held)
+            widget.show(size)
+            switch(on)
+            assertTrue(widget.moves)
+            repeat(120) { pass(FRAME); widget.picture() }
+            val end = widget.picture()
+            pass(3000)
+            assertFalse(widget.moves)
+            assertTrue(difference(end, widget.picture()) < 13)
+            for (other in listOf(upright, wide)) {
+                widget.show(other)
+                assertEquals(0f, difference(place(Kind.SWITCH, other).picture(), widget.picture()))
+            }
+        }
+    }
+
+    @Test
+    fun `a tap while it still moves counts`() {
+        for ((kind, x) in listOf(Kind.SWITCH to 0.86f, Kind.SUN to 0.5f, Kind.WEEK to 1.5f / 7)) {
+            val widget = place(kind)
+            for (state in listOf(DayState.OFF, DayState.RINGS, DayState.OFF, DayState.RINGS)) {
+                widget.tap(x)
+                assertEquals(state, states()[1], "$kind")
+                assertTrue(widget.moves)
+                pass(300)
+            }
+            pass(3000)
+        }
+    }
 
     private fun states() = night.alarms.book.value.week(Time.now(), NEW_YORK).map { it.state }
 
@@ -337,14 +410,14 @@ class WidgetsTest {
         val widget = place(Kind.WEEK)
         val before = states()
         assertEquals(DayState.RINGS, before[2])
-        widget.tap { day(2) }
+        widget.tapDay(2)
         assertEquals(before.toMutableList().also { it[2] = DayState.OFF }, states())
         assertEquals(24 + 1, night.rings().count { it < june(8, 12) })
         assertTrue(night.rings().none { it in june(9, 0)..june(10, 0) })
-        widget.tap { day(2) }
+        widget.tapDay(2)
         assertEquals(before, states())
         // Saturday has no alarms, and gets the usual ones for once.
-        widget.tap { day(6) }
+        widget.tapDay(6)
         assertEquals(DayState.RINGS, states()[6])
     }
 
@@ -353,7 +426,7 @@ class WidgetsTest {
         val widget = place(Kind.WEEK)
         // The home screen has not drawn the new picture yet.
         PhoneWidgets.shows = { _, _ -> }
-        repeat(2) { widget.tap { day(2) } }
+        repeat(2) { widget.tapDay(2) }
         assertEquals(DayState.OFF, states()[2])
     }
 
@@ -366,11 +439,11 @@ class WidgetsTest {
         night.alarms.sync()
         val rings = night.rings()
         shadowOf(night.app).clearNextStartedActivities()
-        widget.tap { day(0) }
+        widget.tapDay(0)
         assertEquals(RingActivity::class.java.name, shadowOf(screen).nextStartedActivity?.component?.className)
         assertEquals(rings, night.rings())
         // Tomorrow is not what a sleepy thumb is after.
-        widget.tap { day(1) }
+        widget.tapDay(1)
         assertEquals(DayState.OFF, states()[1])
     }
 
@@ -382,12 +455,12 @@ class WidgetsTest {
         // The picture from before the first alarm is still there, and says that a tap switches today off.
         PhoneWidgets.shows = { _, _ -> }
         night.nextRing()
-        widget.tap { day(0) }
+        widget.tapDay(0)
         assertNotNull(app.alarmswitch.ring.RingService.ringing.value)
         night.tap(TapReceiver.STOP)
-        widget.tap { day(0) }
+        widget.tapDay(0)
         night.at(june(8, 6, 3))
-        widget.tap { day(0) }
+        widget.tapDay(0)
         assertEquals(24, night.rings().count { it < june(8, 12) })
     }
 
@@ -397,7 +470,7 @@ class WidgetsTest {
         assertEquals(DayState.NONE, states()[0])
         val book = night.alarms.book.value
         shadowOf(night.app).clearNextStartedActivities()
-        widget.tap { day(0) }
+        widget.tapDay(0)
         assertEquals(book, night.alarms.book.value)
         assertNotNull(shadowOf(screen).nextStartedActivity)
     }
@@ -411,7 +484,7 @@ class WidgetsTest {
     @Test
     fun `what the record says about a day switched from the widget`() {
         val widget = place(Kind.WEEK)
-        widget.tap { day(2) }
+        widget.tapDay(2)
         assertEquals("9:10:00 PM  25 alarms switched off on the widget: Tuesday, 6:00 to 8:00 AM.", night.record().last())
     }
 }

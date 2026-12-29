@@ -5,16 +5,24 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Context
 import android.media.AudioManager
 import android.service.quicksettings.TileService
+import android.util.SizeF
+import android.view.View
+import android.view.ViewGroup
 import android.widget.RemoteViews
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppWidgetManager
 import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.ShadowTileService
 import org.robolectric.shadows.ShadowViewGroup
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 // Things a phone does and the stand-in for one does not.
 
@@ -48,6 +56,54 @@ class PhoneWidgets : ShadowAppWidgetManager() {
 /** The usual stand-in draws widgets in a way of its own. This one leaves that to Android. */
 @Implements(AppWidgetHostView::class)
 class PhoneWidgetView : ShadowViewGroup()
+
+/** Refuses a film that is only a part of a widget, like Android 17 since its second update. */
+@Implements(RemoteViews::class)
+class PhoneViews {
+    @RealObject private lateinit var views: RemoteViews
+
+    @Implementation
+    fun __constructor__(sizes: Map<SizeF, RemoteViews>) {
+        require(sizes.values.none { it.isFilm }) { "Cannot mix RemoteViews with DrawInstructions and classic RemoteViews" }
+        Shadow.invokeConstructor(RemoteViews::class.java, views, ClassParameter.from(Map::class.java, sizes))
+    }
+
+    @Implementation
+    fun addView(id: Int, part: RemoteViews) {
+        require(!views.isFilm && !part.isFilm) { "Cannot add a nested view that has DrawInstructions" }
+        Shadow.directlyOn<Unit, RemoteViews>(
+            views, RemoteViews::class.java, "addView",
+            ClassParameter.from(Int::class.javaPrimitiveType, id), ClassParameter.from(RemoteViews::class.java, part),
+        )
+    }
+
+    @Implementation
+    fun apply(context: Context, parent: ViewGroup?): View {
+        if (views.isFilm && !PhoneFilms.shows) throw RemoteViews.ActionException("What film?")
+        return Shadow.directlyOn(
+            views, RemoteViews::class.java, "apply",
+            ClassParameter.from(Context::class.java, context), ClassParameter.from(ViewGroup::class.java, parent),
+        )
+    }
+}
+
+val RemoteViews.isFilm: Boolean get() = ReflectionHelpers.callInstanceMethod(this, "hasDrawInstructions")
+
+/** Can neither make films nor show them, if it is told so. */
+@Implements(RemoteViews.DrawInstructions.Builder::class)
+class PhoneFilms {
+    @RealObject private lateinit var builder: RemoteViews.DrawInstructions.Builder
+
+    @Implementation
+    fun build(): RemoteViews.DrawInstructions =
+        if (makes) Shadow.directlyOn(builder, RemoteViews.DrawInstructions.Builder::class.java, "build")
+        else throw NoSuchMethodError("What film?")
+
+    companion object {
+        var makes = true
+        var shows = true
+    }
+}
 
 /** Lets an app change the volume only while it rings or is on the screen, and does not say so, like Android 17. */
 @Implements(AudioManager::class)

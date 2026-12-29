@@ -3,8 +3,11 @@ package app.alarmswitch.widget
 import android.content.Context
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.view.View
+import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import androidx.compose.remote.creation.dsl.minus
 import androidx.compose.remote.creation.dsl.plus
 import androidx.compose.remote.creation.dsl.times
@@ -19,15 +22,13 @@ import kotlin.math.min
  * The week on its way from how it looked to how it looks now. In a window that goes on, the sun rises.
  * In one that goes off, it sets. If there are several, they go one after the other.
  */
+@RequiresApi(BAKLAVA)
 internal class WeekFilm(private val context: Context, private val from: WeekDrawing, private val to: WeekDrawing) {
-    private val dp = context.resources.displayMetrics.density
-
-    fun at(size: SizeF, since: Instant): ByteArray {
+    fun at(size: SizeF, since: Instant): RemoteViews {
         val before = Look(from, size)
         val after = Look(to, size)
-        return film(after.still.width, after.still.height, dp, 1.6f, since) {
-            colour(to.palette.off)
-            canvas.drawRect(0f, 0f, after.still.width.toFloat(), after.still.height.toFloat())
+        return film(after.still, 1.6f, since) {
+            fill(to.palette.off)
             var turn = 0
             after.windows.forEachIndexed { i, now ->
                 val old = before.windows[i]
@@ -39,7 +40,7 @@ internal class WeekFilm(private val context: Context, private val from: WeekDraw
     /** One end of the film. */
     private inner class Look(drawing: WeekDrawing, size: SizeF) {
         val still = Still(context, drawing.draw(size), size)
-        val windows = still.inside(R.id.days).mapIndexed { i, part -> Window(drawing.week[i], part) }
+        val windows = still.parts.mapIndexed { i, part -> Window(drawing.week[i], part) }
     }
 
     private inner class Window(val day: DayFace, val still: Still) {

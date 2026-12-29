@@ -1,13 +1,14 @@
 package app.alarmswitch.widget
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import app.alarmswitch.R
 import app.alarmswitch.Stairs
 import app.alarmswitch.TapReceiver
@@ -40,14 +41,15 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
 
     override val shown get() = listOf(face, ringing)
 
-    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): ByteArray =
+    @RequiresApi(BAKLAVA)
+    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =
         SwitchFilm(context, before as SwitchDrawing, this).at(size, since)
 
-    override fun draw(size: SizeF, film: ByteArray?): RemoteViews = when {
-        size.width < 110 -> tiny(size, film)
-        size.width < 240 -> small(size, film)
-        size.height < 150 -> strip(size, film)
-        else -> tall(size, film)
+    override fun draw(size: SizeF): Sheet = when {
+        size.width < 110 -> tiny(size)
+        size.width < 240 -> small(size)
+        size.height < 150 -> strip(size)
+        else -> tall(size)
     }
 
     /** How much of the height the loudest step takes up. */
@@ -60,13 +62,13 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
 
     fun heights(size: SizeF): List<Float> = Stairs.heights(face.steps, reach(size))
 
-    private fun strip(size: SizeF, film: ByteArray?) = plate(R.layout.widget_strip, size, film) {
+    private fun strip(size: SizeF) = plate(R.layout.widget_strip, size) {
         write(R.id.headline, ringing ?: face.headline, strong)
         write(R.id.detail, if (ringing != null) "Ringing now" else face.detail, soft)
         switch()
     }
 
-    private fun tall(size: SizeF, film: ByteArray?) = plate(R.layout.widget_tall, size, film) {
+    private fun tall(size: SizeF) = plate(R.layout.widget_tall, size) {
         val time = ringing?.substringBefore(' ') ?: face.digits
         write(R.id.day, if (ringing != null) "Ringing now" else face.day, soft)
         write(R.id.digits, time, if (bright) palette.ink else palette.offDim)
@@ -85,29 +87,27 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
         views.setViewVisibility(R.id.keep_off, if (offer) View.VISIBLE else View.GONE)
         write(R.id.keep_off, "Keep off", palette.moon)
         ground(R.id.keep_off, palette.offTrack)
-        views.setOnClickPendingIntent(R.id.keep_off, tap(context, TapReceiver.KEEP_OFF, Where.WIDGET))
+        button(R.id.keep_off, tap(context, TapReceiver.KEEP_OFF, Where.WIDGET))
     }
 
-    private fun small(size: SizeF, film: ByteArray?) = plate(R.layout.widget_small, size, film) {
+    private fun small(size: SizeF) = plate(R.layout.widget_small, size) {
         write(R.id.headline, ringing ?: face.headline, strong)
         write(R.id.detail, if (ringing != null) "Ringing now" else face.detail, soft)
         views.setViewVisibility(R.id.detail, if (size.height < 140) View.GONE else View.VISIBLE)
         switch()
     }
 
-    private fun tiny(size: SizeF, film: ByteArray?) = plate(R.layout.widget_tiny, size, film) {
+    private fun tiny(size: SizeF) = plate(R.layout.widget_tiny, size) {
         val word = if (face.why == Why.EMPTY) "Set up" else if (face.on) "On" else "Off"
         write(R.id.headline, turn.word ?: word, strong)
         icon(R.id.icon, icon, strong)
-        views.setOnClickPendingIntent(android.R.id.background, turn.onTap)
-        views.setContentDescription(android.R.id.background, turn.spoken)
+        button(android.R.id.background, turn.onTap, turn.spoken)
     }
 
-    private fun plate(layout: Int, size: SizeF, film: ByteArray?, fill: Sheet.() -> Unit) = sheet(layout, film) {
-        // Under a film too, so that there is never a hole in the home screen.
-        views.setColorStateList(android.R.id.background, "setBackgroundTintList", ColorStateList.valueOf(ground))
-        views.setImageViewBitmap(R.id.stairs, if (still) stairs(size) else null)
-        views.setOnClickPendingIntent(android.R.id.background, openApp(context))
+    private fun plate(layout: Int, size: SizeF, fill: Sheet.() -> Unit) = sheet(layout) {
+        ground(android.R.id.background, ground)
+        views.setImageViewBitmap(R.id.stairs, stairs(size))
+        button(android.R.id.background, openApp(context))
         fill()
     }
 
@@ -122,15 +122,14 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
         if (turn.word != null) {
             write(R.id.pill, turn.word, if (ringing != null) palette.lit else palette.ink)
             ground(R.id.pill, if (ringing != null) palette.ink else palette.ink.faded(0.133f))
-            views.setOnClickPendingIntent(R.id.pill, turn.onTap)
+            button(R.id.pill, turn.onTap)
         }
 
         views.setCompoundButtonChecked(R.id.toggle, face.on)
         colours(R.id.toggle, "setTrackTintList", on = palette.ink, off = palette.moon)
         colours(R.id.toggle, "setThumbTintList", on = palette.lit, off = palette.moonSoft)
-        views.setContentDescription(R.id.flip, face.spoken)
         views.setCharSequence(R.id.flip, "setStateDescription", if (face.on) "On" else "Off")
-        views.setOnClickPendingIntent(R.id.flip, turn.onTap)
+        button(R.id.flip, turn.onTap, face.spoken)
     }
 
     private fun stairs(size: SizeF): Bitmap {

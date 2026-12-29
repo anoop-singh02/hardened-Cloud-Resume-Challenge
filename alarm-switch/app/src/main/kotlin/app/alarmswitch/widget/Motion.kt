@@ -3,22 +3,26 @@ package app.alarmswitch.widget
 import android.graphics.Path
 import android.graphics.PathIterator
 import android.graphics.RectF
-import androidx.compose.remote.creation.dsl.Modifier
+import android.os.Build.VERSION_CODES.BAKLAVA
+import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
+import androidx.compose.remote.core.operations.Header
+import androidx.compose.remote.creation.RemoteComposeWriter
+import androidx.compose.remote.creation.RemoteComposeWriter.HTag
 import androidx.compose.remote.creation.dsl.RcAnimationCurve
+import androidx.compose.remote.creation.dsl.RcCanvas
 import androidx.compose.remote.creation.dsl.RcCanvasScope
 import androidx.compose.remote.creation.dsl.RcFloat
-import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPath
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcProfileFlags
 import androidx.compose.remote.creation.dsl.RcTimeAttr
 import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.clamp
-import androidx.compose.remote.creation.dsl.createRcBuffer
-import androidx.compose.remote.creation.dsl.fillMaxSize
 import androidx.compose.remote.creation.dsl.ifElse
-import androidx.compose.remote.creation.dsl.plus
 import androidx.compose.remote.creation.dsl.minus
+import androidx.compose.remote.creation.dsl.plus
+import androidx.compose.remote.creation.modifiers.RecordingModifier
 import java.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
@@ -28,28 +32,48 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * A drawing that moves, for the home screen to play by itself: since Android 16, a widget may consist
- * of one. It is written here and sent there as bytes, and nothing of this app runs while it plays.
+ * A widget that moves until it looks like [end]. From the start a tap does what it does there.
+ *
+ * It is a drawing that the home screen plays by itself: written here, sent there as bytes, and nothing
+ * of this app runs while it plays. Android wants such a drawing to be the whole widget. It cannot be
+ * put on top of anything, so it has to have the right [shape] and buttons of its own.
  *
  * It lasts [seconds] and comes to rest, after which it costs nothing. The home screen may load it again
  * much later, for example after a restart. What happened at [since] is old news then, so it starts at the end.
  */
-internal fun film(width: Int, height: Int, dp: Float, seconds: Float, since: Instant, draw: Film.() -> Unit): ByteArray =
-    createRcBuffer(VERSION, RcHeaderTag.docWidth(width), RcHeaderTag.docHeight(height)) {
-        Canvas(Modifier.fillMaxSize()) {
-            // The home screen has the last word on the size.
-            scale(this.width / width.toFloat(), this.height / height.toFloat())
-            Film(this, dp, seconds, since).draw()
-        }
+@RequiresApi(BAKLAVA)
+internal fun film(end: Still, seconds: Float, since: Instant, shape: Path = end.plate, draw: Film.() -> Unit): RemoteViews {
+    val places = end.places()
+    val writer = RemoteComposeWriter(PLAYER.profile, HTag(Header.DOC_WIDTH, end.width.toInt()), HTag(Header.DOC_HEIGHT, end.height.toInt()))
+    places.forEachIndexed { i, (place, button) ->
+        writer.addClickArea(i, button.spoken, place.left.toFloat(), place.top.toFloat(), place.right.toFloat(), place.bottom.toFloat(), null)
     }
+    writer.root {
+        writer.startCanvas(RecordingModifier().fillMaxSize())
+        RcCanvas(writer) {
+            // The home screen has the last word on the size.
+            scale(width / end.width, height / end.height)
+            val film = Film(this, end, seconds, since)
+            clipPath(film.path(shape))
+            film.draw()
+        }
+        writer.endCanvas()
+    }
+    return RemoteViews(RemoteViews.DrawInstructions.Builder(listOf(writer.encodeToByteArray())).build()).apply {
+        // There are no views in it that could have names, so its buttons have numbers.
+        places.forEachIndexed { i, (_, button) -> setOnClickPendingIntent(i, button.does) }
+    }
+}
 
-/** What every Android with this engine understands. */
+/** What every Android with a player for these understands. */
 internal const val FILM_VERSION = 6
-private val VERSION = RcProfile.core(docApiLevel = FILM_VERSION, profileFlags = RcProfileFlags.Baseline)
+private val PLAYER = RcProfile.core(docApiLevel = FILM_VERSION, profileFlags = RcProfileFlags.Baseline)
 
 private const val OLD_NEWS_SECONDS = 30f
 
-internal class Film(val canvas: RcCanvasScope, val dp: Float, seconds: Float, since: Instant) {
+internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: Float, since: Instant) {
+    val dp = end.dp
+
     /** The time since the film appeared. It stops at its end. */
     private val clock: RcFloat = with(canvas) {
         val running = seconds.rf.anim(seconds, RcAnimationCurve.CubicLinear, floatArrayOf(), 0f).flush()
@@ -98,6 +122,12 @@ internal class Film(val canvas: RcCanvasScope, val dp: Float, seconds: Float, si
             cubicTo(h(c), v(-1f), h(1f), v(-c), h(1f), v(0f))
             close()
         }
+    }
+
+    /** Paints over everything. */
+    fun fill(colour: Int) {
+        colour(colour)
+        canvas.drawRect(0f, 0f, end.width, end.height)
     }
 
     /** A box with round ends. */

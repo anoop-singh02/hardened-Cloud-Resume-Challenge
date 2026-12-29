@@ -19,6 +19,7 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import android.util.SizeF
+import android.view.accessibility.AccessibilityManager
 import android.widget.RemoteViews
 import androidx.annotation.StringRes
 import app.alarmswitch.Alarms
@@ -87,7 +88,12 @@ internal object Widgets {
         for ((kind, ids) in placed) {
             val drawing = kind.drawing(context, scene, palette)
             val before = from?.let { kind.drawing(context, it, palette) }?.takeIf { it.shown != drawing.shown }
-            for (id in ids) manager.updateAppWidget(id, manager.views(context, kind, id, drawing, before))
+            for (id in ids) {
+                val sizes = manager.sizes(id, kind)
+                val plays = SDK_INT >= BAKLAVA && before != null &&
+                    attempt { manager.updateAppWidget(id, drawing.film(before, seen(context, sizes), Time.now())) }
+                if (!plays) manager.updateAppWidget(id, drawing.still(sizes))
+            }
         }
         if (old?.first != scene || old.second != colours) alarms.memory.shown = scene to colours
         if (from != null) {
@@ -103,34 +109,35 @@ internal object Widgets {
 
     /** Whether a film from [before] to [now] makes sense: only if somebody is looking, and wide awake. */
     private fun maySeeIt(context: Context, before: Scene, now: Scene): Boolean =
-        !before.morning && !now.morning && context.getSystemService(PowerManager::class.java).isInteractive && canMove(context)
+        !before.morning && !now.morning && canMove(context) && context.getSystemService(PowerManager::class.java).isInteractive &&
+            // Whoever finds their way by touch would lose their place in the widget.
+            !context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
 
     /** Whether this phone can play films, and its owner likes to see things move. */
     fun canMove(context: Context): Boolean =
         SDK_INT >= BAKLAVA && RemoteViews.DrawInstructions.getSupportedVersion() >= FILM_VERSION &&
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0
 
-    /** One widget, on its way from [before] if there is one. */
-    fun draw(now: WidgetDrawing, size: SizeF, before: WidgetDrawing? = null): RemoteViews =
-        now.draw(size, before?.let { film(it, now, size) })
+    /** For the home screen to choose from, depending on how the phone is held. */
+    private fun WidgetDrawing.still(sizes: List<SizeF>): RemoteViews =
+        if (sizes.size == 1) draw(sizes[0]).views else RemoteViews(sizes.associateWith { draw(it).views })
 
-    private fun AppWidgetManager.views(context: Context, kind: Kind, id: Int, drawing: WidgetDrawing, before: WidgetDrawing?): RemoteViews {
-        val sizes = sizes(id, kind)
-        // The home screen picks one of them, depending on how the phone is held.
-        val seen = if (context.resources.configuration.orientation == ORIENTATION_LANDSCAPE) sizes.maxBy { it.width / it.height } else sizes.minBy { it.width / it.height }
-        fun views(size: SizeF) = draw(drawing, size, before?.takeIf { size == seen })
-        return if (sizes.size == 1) views(seen) else RemoteViews(sizes.associateWith(::views))
+    /** The size that can be seen right now. A film comes in one size only. */
+    private fun seen(context: Context, sizes: List<SizeF>): SizeF {
+        val lies = context.resources.configuration.orientation == ORIENTATION_LANDSCAPE
+        return if (lies) sizes.maxBy { it.width / it.height } else sizes.minBy { it.width / it.height }
     }
 
-    private fun film(before: WidgetDrawing, now: WidgetDrawing, size: SizeF): ByteArray? = try {
-        val began = SystemClock.uptimeMillis()
-        now.film(before, size, Time.now()).also { Log.i(TAG, "FILM ${now::class.java.simpleName} ${SystemClock.uptimeMillis() - began} ms ${it.size} bytes") }
+    /** Does something with a film, and says whether that went well. If not, the new picture is simply there. */
+    fun attempt(film: () -> Unit): Boolean = try {
+        film()
+        true
     } catch (e: Exception) {
-        Log.e(TAG, "Could not make a film", e)
-        null
+        Log.e(TAG, "Could not show a film", e)
+        false
     } catch (e: LinkageError) {
-        Log.e(TAG, "This phone cannot make films", e)
-        null
+        Log.e(TAG, "This phone does not know films", e)
+        false
     }
 
     /** Lets the home screen's list of widgets show them the way they look here. */
@@ -146,7 +153,7 @@ internal object Widgets {
         val scene = alarms.book.value.scene(Time.now(), ZoneId.systemDefault(), context.wording())
         if (SDK_INT < VANILLA_ICE_CREAM || scene.face.why == Why.EMPTY || scene.morning) return
         for (kind in Kind.entries) {
-            val views = kind.drawing(context, scene, alarms.palette()).draw(kind.usualSize)
+            val views = kind.drawing(context, scene, alarms.palette()).draw(kind.usualSize).views
             // Android allows this about twice an hour, and otherwise keeps the picture it has.
             manager.setWidgetPreview(ComponentName(context, kind.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)
         }

@@ -1,8 +1,11 @@
 package app.alarmswitch.ui
 
+import android.os.Build.VERSION.SDK_INT
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.alarmswitch.Alarms
 import app.alarmswitch.R
+import app.alarmswitch.Time
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.scene
 import app.alarmswitch.core.switchOff
@@ -109,17 +113,24 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
 private fun Preview(kind: Kind, size: SizeF, now: WidgetDrawing, other: WidgetDrawing) {
     val context = LocalContext.current
     val moves = remember { Widgets.canMove(context) }
-    var views by remember(now, size) { mutableStateOf(now.draw(size)) }
+    var picture by remember(now, size) { mutableStateOf(now.draw(size).views) }
+    // Leads to the picture, if there is one.
+    var film by remember(now, size) { mutableStateOf<RemoteViews?>(null) }
+    fun show(from: WidgetDrawing, to: WidgetDrawing) {
+        film = null
+        if (SDK_INT >= BAKLAVA && moves) Widgets.attempt { film = to.film(from, size, Time.now()) }
+        picture = to.draw(size).views
+    }
     // Each one moves once by itself, one after the other, so nobody has to guess that they do.
     var turn by remember { mutableIntStateOf(0) }
     LaunchedEffect(turn, now, other) {
         if (now.scene.morning || turn == 0 && !moves) return@LaunchedEffect
         if (turn == 0) delay(600L + 700L * kind.ordinal)
-        views = Widgets.draw(other, size, before = now.takeIf { moves })
+        show(now, other)
         delay(2_400)
-        views = Widgets.draw(now, size, before = other.takeIf { moves })
+        show(other, now)
         delay(2_400)
-        views = now.draw(size)
+        film = null
     }
     val name = stringResource(kind.title)
     Box(Modifier.size(size.width.dp, size.height.dp)) {
@@ -128,7 +139,8 @@ private fun Preview(kind: Kind, size: SizeF, now: WidgetDrawing, other: WidgetDr
             modifier = Modifier.fillMaxSize(),
         ) { frame ->
             frame.removeAllViews()
-            frame.addView(views.apply(frame.context, frame))
+            fun put(views: RemoteViews) = frame.addView(views.apply(frame.context, frame))
+            if (film?.let { Widgets.attempt { put(it) } } != true) put(picture)
         }
         // Lies on top, so that a tap plays with the picture and leaves the alarms alone.
         Box(

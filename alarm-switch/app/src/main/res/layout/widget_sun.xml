@@ -19,12 +19,6 @@
             android:importantForAccessibility="no"
             android:scaleType="fitXY" />
 
-        <FrameLayout
-            android:id="@+id/film"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:importantForAccessibility="noHideDescendants" />
-
         <LinearLayout
             android:id="@+id/words"
             android:layout_width="wrap_content"

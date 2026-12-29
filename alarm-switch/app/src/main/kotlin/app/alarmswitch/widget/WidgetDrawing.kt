@@ -1,13 +1,12 @@
 package app.alarmswitch.widget
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.os.Build.VERSION.SDK_INT
 import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.widget.RemoteViews
-import app.alarmswitch.R
+import androidx.annotation.RequiresApi
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Scene
 import java.time.Instant
@@ -17,32 +16,42 @@ internal abstract class WidgetDrawing(protected val context: Context, val scene:
     /** The part of the scene that can be seen on it. If two are equal, they look the same. */
     abstract val shown: Any
 
-    /** How it looks. With a [film] of it, only that can be seen, and the rest is there to be tapped and read aloud. */
-    abstract fun draw(size: SizeF, film: ByteArray? = null): RemoteViews
+    /** How it looks. */
+    abstract fun draw(size: SizeF): Sheet
 
     /** How it comes to look like this. [before] is the same kind of widget, as it looked until now. */
-    abstract fun film(before: WidgetDrawing, size: SizeF, since: Instant): ByteArray
+    @RequiresApi(BAKLAVA)
+    abstract fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews
 
-    protected fun sheet(layout: Int, film: ByteArray?, fill: Sheet.() -> Unit): RemoteViews =
-        Sheet(RemoteViews(context.packageName, layout), film).apply(fill).views
+    protected fun sheet(layout: Int, fill: Sheet.() -> Unit): Sheet =
+        Sheet(RemoteViews(context.packageName, layout)).apply(fill)
 }
 
-/** A layout of a widget, to be filled in. If a [film] runs in it, whatever lies above that is see-through. */
-internal class Sheet(val views: RemoteViews, private val film: ByteArray?) {
-    init {
-        views.removeAllViews(R.id.film)
-        if (film != null && SDK_INT >= BAKLAVA) {
-            views.addView(R.id.film, RemoteViews(RemoteViews.DrawInstructions.Builder(listOf(film)).build()))
-        }
+/** A layout of a widget, to be filled in. It remembers what a tap does, because a film has to do the same. */
+internal class Sheet(val views: RemoteViews) {
+    class Button(val does: PendingIntent, val spoken: String?)
+
+    /** By the view that is tapped. A later one lies on top of those before it. */
+    val buttons = mutableMapOf<Int, Button>()
+
+    /** Smaller sheets that were put into this one, and into which view. */
+    val parts = mutableListOf<Pair<Int, Sheet>>()
+
+    /** What a tap on a view [does], and what a screen reader says there if the texts in it will not do. */
+    fun button(id: Int, does: PendingIntent, spoken: String? = null) {
+        buttons[id] = Button(does, spoken)
+        views.setOnClickPendingIntent(id, does)
+        if (spoken != null) views.setContentDescription(id, spoken)
     }
 
-    val still: Boolean get() = film == null
-
-    private fun seen(colour: Int) = if (still) colour else Color.TRANSPARENT
+    fun add(id: Int, part: Sheet) {
+        parts += id to part
+        views.addView(id, part.views)
+    }
 
     fun write(id: Int, text: String, colour: Int) {
         views.setTextViewText(id, text)
-        views.setTextColor(id, seen(colour))
+        views.setTextColor(id, colour)
     }
 
     /** Colours what is behind a view. */
@@ -56,7 +65,7 @@ internal class Sheet(val views: RemoteViews, private val film: ByteArray?) {
     /** A colour, or one for each state of a switch: [on] and [off]. */
     fun colours(id: Int, what: String, on: Int, off: Int = on) = views.setColorStateList(
         id, what,
-        if (on == off) ColorStateList.valueOf(seen(on))
-        else ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(seen(on), seen(off))),
+        if (on == off) ColorStateList.valueOf(on)
+        else ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off)),
     )
 }

@@ -1,7 +1,10 @@
 package app.alarmswitch.widget
 
 import android.content.Context
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
+import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import androidx.compose.remote.creation.dsl.RcFloat
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcStrokeCap
@@ -12,33 +15,27 @@ import app.alarmswitch.R
 import app.alarmswitch.core.Step
 import java.time.Instant
 import kotlin.math.hypot
-import kotlin.math.min
 
 /**
  * The sun on its way from how it looked to how it looks now. Going off is an eclipse: the rays draw in
  * and something dark slides over the sun, until only a moon is left. Going on is the same backwards,
  * and then the rays shoot out one after the other, in the order in which the alarms ring.
  */
+@RequiresApi(BAKLAVA)
 internal class SunFilm(private val context: Context, private val from: SunDrawing, private val to: SunDrawing) {
-    fun at(size: SizeF, since: Instant): ByteArray {
-        val width = min(size.width, size.height)
-        val before = Look(from, SizeF(width, width))
-        val after = Look(to, SizeF(width, width))
-        val dp = context.resources.displayMetrics.density
-        return film(after.still.width, after.still.height, dp, if (from.shines != to.shines) 1.6f else 1.2f, since) {
-            // Android has no smooth way to leave the corners empty, except by not touching them.
-            canvas.save {
-                clipPath(circle(after.sun.middle.rf, after.sun.middle.rf, after.sun.middle.rf))
-                if (from.shines != to.shines) eclipse(before, after) else change(before, after)
-            }
+    fun at(size: SizeF, since: Instant): RemoteViews {
+        val before = Look(from, size)
+        val after = Look(to, size)
+        return film(after.still, if (from.shines != to.shines) 1.6f else 1.2f, since, shape = after.sun.sky) {
+            fill(to.palette.off)
+            if (from.shines != to.shines) eclipse(before, after) else change(before, after)
         }
     }
 
     /** One end of the film. */
     private inner class Look(val drawing: SunDrawing, size: SizeF) {
         val still = Still(context, drawing.draw(size), size)
-        val sun = Sun(still.width.toFloat(), drawing.face.steps, drawing.shines)
-        val size = still.width.toFloat()
+        val sun = Sun(still.box(R.id.flip)!!, drawing.face.steps, drawing.shines)
     }
 
     // Between sun and moon
@@ -47,13 +44,11 @@ internal class SunFilm(private val context: Context, private val from: SunDrawin
         val rises = after.drawing.shines
         val (day, night) = if (rises) after to before else before to after
         val palette = after.drawing.palette
-        val middle = day.sun.middle
-        colour(palette.off)
-        drawRect(0f, 0f, day.size, day.size)
+        val (x, y) = day.sun.x to day.sun.y
 
         val swell = if (rises) spring(0.12f, 0.8f, 0.22f) else 1f - ease(0.05f, 0.5f, Ease.BOTH)
         val radius = (swell * (day.sun.radius - night.sun.radius) + night.sun.radius).flush()
-        val body = circle(middle.rf, middle.rf, radius)
+        val body = circle(x.rf, y.rf, radius)
         colour(palette.lit)
         drawPath(body)
         colour(palette.moon, if (rises) 1f - ease(0.02f, 0.4f, Ease.BOTH) else ease(0.1f, 0.45f, Ease.BOTH))
@@ -62,13 +57,12 @@ internal class SunFilm(private val context: Context, private val from: SunDrawin
 
         // The shade comes from the upper right, and goes back there.
         val rest = night.sun
-        val far = (day.sun.radius + rest.shade) * 1.04f / hypot(rest.shadeX - middle, rest.shadeY - middle)
+        val far = (day.sun.radius + rest.shade) * 1.04f / hypot(rest.shadeX - x, rest.shadeY - y)
         val away = if (rises) ease(0f, 0.62f, Ease.BOTH) else 1f - ease(0f, 0.6f, Ease.BOTH)
         val way = (away * (far - 1f) + 1f).flush()
         save {
-            clipPath(circle(way * (rest.shadeX - middle) + middle, way * (rest.shadeY - middle) + middle, rest.shade.rf))
-            colour(palette.off)
-            drawRect(0f, 0f, day.size, day.size)
+            clipPath(circle(way * (rest.shadeX - x) + x, way * (rest.shadeY - y) + y, rest.shade.rf))
+            fill(palette.off)
             words(night)
         }
 
@@ -94,8 +88,6 @@ internal class SunFilm(private val context: Context, private val from: SunDrawin
 
     private fun Film.change(before: Look, after: Look) = with(canvas) {
         val palette = after.drawing.palette
-        colour(palette.off)
-        drawRect(0f, 0f, after.size, after.size)
         colour(if (after.drawing.shines) palette.lit else palette.moon)
         drawPath(path(after.sun.body))
         for (id in TEXTS) text(before.still, after.still, id)

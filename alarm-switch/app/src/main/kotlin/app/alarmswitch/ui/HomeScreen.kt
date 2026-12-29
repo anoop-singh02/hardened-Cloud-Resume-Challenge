@@ -1,6 +1,6 @@
 package app.alarmswitch.ui
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -196,7 +196,7 @@ internal fun HomeScreen(
 @Composable
 private fun DarkStatusIcons(dark: Boolean) {
     val view = LocalView.current
-    val window = (LocalContext.current as? Activity)?.window ?: return
+    val window = LocalActivity.current?.window ?: return
     SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = dark }
 }
 

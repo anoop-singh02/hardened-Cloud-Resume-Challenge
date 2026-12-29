@@ -181,7 +181,8 @@ def go_home():
     time.sleep(2)
 
     def look():
-        if any(ID in node.get("resource-id", "") for node in nodes()):
+        # The home screen puts its name on it. While it moves, there is nothing else to know it by.
+        if find("Alarm (switch|sun|week)"):
             return True
         shell("input swipe 950 1500 150 1500 250")
 
@@ -229,7 +230,14 @@ def picture_of(area):
 def difference(one, other):
     """How many pixels in a thousand look different."""
     pairs = list(zip(one.dots(), other.dots()))
-    return 1000 * sum(max(abs(a - b) for a, b in zip(p, q)) > 40 for p, q in pairs if p != q) / len(pairs)
+    return 1000 * sum(max(abs(a - b) for a, b in zip(p, q)) > 40 and not veiled(p, q) for p, q in pairs if p != q) / len(pairs)
+
+
+def veiled(dot, beneath):
+    """Whether one is the other with something red on it. On a phone for developers, which this one is, Android draws
+    a red frame around each button of a film, and a number into it."""
+    veil = 1 - (dot[1] + dot[2]) / max(beneath[1] + beneath[2], 1)
+    return 0 < veil < 0.85 and abs(dot[0] - (1 - veil) * beneath[0] - veil * 200) < 40
 
 
 def painted(node, colour):
@@ -719,9 +727,10 @@ def film(place, area):
         return [(float(file.name), Picture.cut(file.read_bytes(), area)) for file in files]
 
 
-def reds(picture):
-    """What cannot be played shows a red question mark."""
-    return sum(dot[0] > 200 and dot[1] < 70 and dot[2] < 70 for dot in picture.dots())
+def blacks(picture):
+    """How many pixels in a thousand are black. A film that cannot be played is all black, with a warning sign."""
+    dots = picture.dots()
+    return 1000 * dots.count(bytes(3)) / len(dots)
 
 
 def watch(name, place, area):
@@ -737,7 +746,7 @@ def watch(name, place, area):
     strip = [before, *(moving[i][1] for i in between), after]
     Picture([row for picture in strip for row in [*picture.rows, *[bytes(4 * before.width)] * 12]]).save(name)
     make_sure(f"{name}: it moves", between)
-    make_sure(f"{name}: all of it can be played", all(reds(picture) <= max(reds(before), reds(after)) + 5 for _, picture in moving))
+    make_sure(f"{name}: all of it can be played", all(blacks(picture) < max(blacks(before), blacks(after)) + 100 for _, picture in moving))
     rest = [b for (at, _), b in zip(moving, from_after) if at > begins + 2]
     make_sure(f"{name}: it ends like the picture that stays", rest and max(rest) < 15)
     say(f"{name}: it moves, comes to rest after less than two seconds, and nothing jumps")
@@ -792,6 +801,17 @@ def switch_on_the_widgets(monday):
     touch(middle(window("Saturday")))
     until("Saturday to be free again", lambda: words(window("Saturday")) == "Saturday, no alarms")
     first_ring(monday, "a tap on Saturday gives it the usual alarms, another one takes them away")
+
+
+def change_your_mind(monday):
+    places = {
+        "the sun": lambda: find(SUN), "the switch": lambda: on_the_widget("toggle"), "Monday in the week": lambda: window("Monday"),
+    }
+    for what, place in places.items():
+        x, y = middle(until(what, place))
+        shell(f"input tap {x} {y}; sleep 0.7; input tap {x} {y}")
+        time.sleep(4)
+        first_ring(monday, f"{what} can be switched back while it still moves")
 
 
 def touch_them_by_accident(monday):
@@ -1127,7 +1147,11 @@ def look_at_the_list():
 
 def widgets(monday, _):
     tap("Choose a widget", scroll=True)
-    time.sleep(9)
+    everything = 0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    for i in range(4):
+        time.sleep(1)
+        picture_of(everything).save(f"page-{i}")
+    time.sleep(4)
     shot("page")
     for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
         add_from_the_page(kind)
@@ -1137,6 +1161,7 @@ def widgets(monday, _):
     time.sleep(3)
     shot("all-three")
     switch_on_the_widgets(monday)
+    change_your_mind(monday)
     touch_them_by_accident(monday)
     start_the_home_screen_again()
     look_at_the_list()

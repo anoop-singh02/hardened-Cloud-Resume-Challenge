@@ -5,6 +5,8 @@ import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
+import android.graphics.RegionIterator
 import android.util.SizeF
 import android.view.View
 import android.view.View.MeasureSpec
@@ -21,15 +23,38 @@ import org.xmlpull.v1.XmlPullParser
  * A widget as the home screen shows it when nothing moves, laid out here to see where everything
  * ends up. A film begins with one of these and ends with another, so the two cannot drift apart.
  */
-internal class Still private constructor(private val root: ViewGroup, private val part: ViewGroup) {
-    val width get() = root.width
-    val height get() = root.height
+internal class Still private constructor(private val sheet: Sheet, private val root: ViewGroup, private val part: ViewGroup) {
+    val width get() = root.width.toFloat()
+    val height get() = root.height.toFloat()
+    val dp get() = root.resources.displayMetrics.density
 
-    constructor(context: Context, views: RemoteViews, size: SizeF) : this(laidOut(context, views, size))
-    private constructor(root: ViewGroup) : this(root, root)
+    /** Its shape, unless it is a sun. See widget_plate.xml. */
+    val plate: Path get() {
+        val round = root.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
+        return Path().apply { addRoundRect(0f, 0f, width, height, round, round, Path.Direction.CW) }
+    }
 
-    /** The views inside the one called [id], each of which may have the same names in it. */
-    fun inside(id: Int): List<Still> = view<ViewGroup>(id)!!.children.map { Still(root, it as ViewGroup) }.toList()
+    constructor(context: Context, sheet: Sheet, size: SizeF) : this(sheet, laidOut(context, sheet.views, size))
+    private constructor(sheet: Sheet, root: ViewGroup) : this(sheet, root, root)
+
+    /** The smaller sheets in it, each of which may have the same names in it. */
+    val parts: List<Still> = sheet.parts.groupBy({ it.first }, { it.second }).flatMap { (id, sheets) ->
+        part.findViewById<ViewGroup>(id).children.toList().zip(sheets) { view, sheet -> Still(sheet, root, view as ViewGroup) }
+    }
+
+    /** What a finger hits, and where. No two places overlap: whatever lies on top has cut a hole into the rest. */
+    fun places(): List<Pair<Rect, Sheet.Button>> {
+        val free = Region(0, 0, root.width, root.height)
+        return buttons().asReversed().flatMap { (place, button) ->
+            val left = RegionIterator(Region(free).apply { op(place, Region.Op.INTERSECT) })
+            free.op(place, Region.Op.DIFFERENCE)
+            generateSequence { Rect().takeIf(left::next) }.map { it to button }.toList()
+        }
+    }
+
+    /** The lowest ones first. */
+    private fun buttons(): List<Pair<Rect, Sheet.Button>> =
+        sheet.buttons.mapNotNull { (id, button) -> view<View>(id)?.let { place(it) to button } } + parts.flatMap { it.buttons() }
 
     /** One word of a text, as an outline that is in its place already. */
     class Word(val text: String, val outline: Path, val left: Float, val right: Float, val baseline: Float, val size: Float) {
@@ -44,11 +69,9 @@ internal class Still private constructor(private val root: ViewGroup, private va
 
     fun box(id: Int): RectF? = view<View>(id)?.let(::box)
 
-    private fun box(view: View): RectF {
-        val box = Rect(0, 0, view.width, view.height)
-        root.offsetDescendantRectToMyCoords(view, box)
-        return RectF(box)
-    }
+    private fun box(view: View) = RectF(place(view))
+
+    private fun place(view: View) = Rect(0, 0, view.width, view.height).also { root.offsetDescendantRectToMyCoords(view, it) }
 
     /** The colour of a text. */
     fun colour(id: Int): Int = view<TextView>(id)?.currentTextColor ?: 0

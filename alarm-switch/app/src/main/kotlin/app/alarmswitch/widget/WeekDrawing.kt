@@ -2,9 +2,10 @@ package app.alarmswitch.widget
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.res.ColorStateList
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import app.alarmswitch.R
 import app.alarmswitch.TapReceiver
 import app.alarmswitch.core.DayFace
@@ -22,16 +23,15 @@ internal class WeekDrawing(context: Context, scene: Scene, palette: Palette) : W
 
     override val shown get() = week
 
-    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): ByteArray =
+    @RequiresApi(BAKLAVA)
+    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =
         WeekFilm(context, before as WeekDrawing, this).at(size, since)
 
-    override fun draw(size: SizeF, film: ByteArray?): RemoteViews = sheet(R.layout.widget_week, film) {
-        views.setColorStateList(android.R.id.background, "setBackgroundTintList", ColorStateList.valueOf(palette.off))
-        views.setOnClickPendingIntent(android.R.id.background, openApp(context))
+    override fun draw(size: SizeF): Sheet = sheet(R.layout.widget_week) {
+        ground(android.R.id.background, palette.off)
+        button(android.R.id.background, openApp(context))
         views.removeAllViews(R.id.days)
-        for (day in week.take((size.width / 42).toInt().coerceAtLeast(1))) {
-            views.addView(R.id.days, sheet(R.layout.widget_day, film) { window(day) })
-        }
+        for (day in week.take((size.width / 42).toInt().coerceAtLeast(1))) add(R.id.days, sheet(R.layout.widget_day) { window(day) })
     }
 
     private fun Sheet.window(day: DayFace) {
@@ -40,9 +40,8 @@ internal class WeekDrawing(context: Context, scene: Scene, palette: Palette) : W
         ground(R.id.window, colours.ground)
         write(R.id.day, day.name, colours.name)
         write(R.id.digits, word(day), colours.word)
-        views.setOnClickPendingIntent(R.id.flip, onTap(day))
-        views.setContentDescription(R.id.flip, day.spoken)
         views.setCharSequence(R.id.flip, "setStateDescription", if (day.on) "On" else "Off")
+        button(R.id.flip, onTap(day), day.spoken)
     }
 
     private fun word(day: DayFace) = when (day.state) {

@@ -5,10 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.view.View
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import app.alarmswitch.R
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Scene
@@ -34,10 +37,11 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
 
     override val shown get() = listOf(face, ringing)
 
-    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): ByteArray =
+    @RequiresApi(BAKLAVA)
+    override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =
         SunFilm(context, before as SunDrawing, this).at(size, since)
 
-    override fun draw(size: SizeF, film: ByteArray?): RemoteViews = sheet(R.layout.widget_sun, film) {
+    override fun draw(size: SizeF): Sheet = sheet(R.layout.widget_sun) {
         val width = min(size.width, size.height)
         fun box(id: Int, w: Float, h: Float) {
             views.setViewLayoutWidth(id, w * width, COMPLEX_UNIT_DIP)
@@ -50,7 +54,7 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         // The words keep clear of the moon.
         val aside = if (shines) 0f else 2 * Sun.SHADE_X * width * context.resources.displayMetrics.density
         views.setViewPadding(R.id.words, aside.roundToInt(), 0, 0, 0)
-        views.setImageViewBitmap(R.id.stairs, if (still) picture(width) else null)
+        views.setImageViewBitmap(R.id.stairs, picture(width))
 
         val (above, word, below) = words()
         // Between a finger and a thumb there is only room for one word.
@@ -63,8 +67,7 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         line(R.id.digits, word, if (shines) palette.ink else palette.moon)
         line(R.id.detail, below, if (shines) palette.inkSoft else palette.moonSoft, roomy)
 
-        views.setOnClickPendingIntent(R.id.flip, turn.onTap)
-        views.setContentDescription(R.id.flip, turn.spoken)
+        button(R.id.flip, turn.onTap, turn.spoken)
     }
 
     private val turn = Turn(context, scene)
@@ -84,10 +87,10 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         val bitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val sun = Sun(pixels.toFloat(), face.steps, shines)
+        val sun = Sun(RectF(0f, 0f, pixels.toFloat(), pixels.toFloat()), face.steps, shines)
 
         paint.color = palette.off
-        canvas.drawCircle(sun.middle, sun.middle, sun.middle, paint)
+        canvas.drawPath(sun.sky, paint)
         paint.color = if (shines) palette.lit else palette.moon
         canvas.drawPath(sun.body, paint)
 
@@ -108,19 +111,24 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
     }
 }
 
-/** Where everything on a sun that is [size] pixels wide goes. */
-internal class Sun(size: Float, steps: List<Step>, shines: Boolean) {
-    val middle = size / 2
+/** Where everything on a sun goes that fills [box], which is a square. */
+internal class Sun(box: RectF, steps: List<Step>, shines: Boolean) {
+    private val size = box.width()
+    val x = box.centerX()
+    val y = box.centerY()
     val radius = size * if (shines) FULL else NEW
 
     /** What covers the sun when it is off, and leaves a moon. */
     val shade = size * SHADE
-    val shadeX = middle + size * SHADE_X
-    val shadeY = middle + size * SHADE_Y
+    val shadeX = x + size * SHADE_X
+    val shadeY = y + size * SHADE_Y
+
+    /** The whole of the round widget. */
+    val sky: Path = Path().apply { addCircle(x, y, size / 2, Path.Direction.CW) }
 
     /** The sun, or what can be seen of it. */
     val body: Path = Path().apply {
-        addCircle(middle, middle, radius, Path.Direction.CW)
+        addCircle(x, y, radius, Path.Direction.CW)
         if (!shines) op(Path().apply { addCircle(shadeX, shadeY, shade, Path.Direction.CW) }, Path.Op.DIFFERENCE)
     }
 
@@ -137,10 +145,10 @@ internal class Sun(size: Float, steps: List<Step>, shines: Boolean) {
         val step = steps[i / each]
         val angle = 2 * PI * i / count - PI / 2
         val end = if (step.state == Step.State.OFF) FOOT else FOOT + 0.012f + LONGEST * step.loudness / 100
-        fun x(at: Float) = middle + size * at * cos(angle).toFloat()
-        fun y(at: Float) = middle + size * at * sin(angle).toFloat()
+        fun h(at: Float) = x + size * at * cos(angle).toFloat()
+        fun v(at: Float) = y + size * at * sin(angle).toFloat()
         // Android draws nothing at all for a line without any length.
-        Ray(step.state, x(FOOT), y(FOOT), x(end + 0.0005f), y(end + 0.0005f))
+        Ray(step.state, h(FOOT), v(FOOT), h(end + 0.0005f), v(end + 0.0005f))
     }
 
     companion object {

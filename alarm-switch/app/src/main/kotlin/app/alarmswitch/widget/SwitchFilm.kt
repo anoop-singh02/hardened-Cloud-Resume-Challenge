@@ -2,8 +2,11 @@ package app.alarmswitch.widget
 
 import android.content.Context
 import android.graphics.RectF
+import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
+import android.widget.RemoteViews
 import android.widget.Switch
+import androidx.annotation.RequiresApi
 import androidx.compose.remote.creation.dsl.RcFloat
 import androidx.compose.remote.creation.dsl.minus
 import androidx.compose.remote.creation.dsl.plus
@@ -22,14 +25,15 @@ import kotlin.math.max
  * When it goes on, light spreads out from the knob, and what the light reaches comes alive. When it
  * goes off, the light drains back into the knob. For anything else, only what has changed moves.
  */
+@RequiresApi(BAKLAVA)
 internal class SwitchFilm(private val context: Context, private val from: SwitchDrawing, private val to: SwitchDrawing) {
     private val DP = context.resources.displayMetrics.density
     private val flips = from.bright != to.bright
 
-    fun at(size: SizeF, since: Instant): ByteArray {
+    fun at(size: SizeF, since: Instant): RemoteViews {
         val before = Look(from, size)
         val after = Look(to, size)
-        return film(after.still.width, after.still.height, DP, if (flips) 1.5f else 1.2f, since) {
+        return film(after.still, if (flips) 1.5f else 1.2f, since) {
             if (flips) flip(before, after) else change(before, after)
         }
     }
@@ -42,8 +46,8 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
         val step = if (lit) drawing.palette.litStep else drawing.palette.offStep
         val steps = drawing.face.steps
         val heights = drawing.heights(size)
-        val width = still.width.toFloat()
-        val height = still.height.toFloat()
+        val width = still.width
+        val height = still.height
 
         val toggle = still.view<Switch>(R.id.toggle)?.let { Toggle(still.box(R.id.toggle)!!, it.isChecked) }
         val icon = still.box(R.id.icon)
@@ -127,8 +131,7 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
 
     /** Everything on the widget at one of its two ends. What [arrives] rises as the light passes. */
     private fun Film.world(look: Look, arrives: Boolean, lamp: Lamp) = with(canvas) {
-        colour(look.ground)
-        drawRect(0f, 0f, look.width, look.height)
+        fill(look.ground)
 
         val floor = look.height * (1 - Stairs.FLAT)
         val tops = look.heights.mapIndexed { i, share ->
@@ -158,8 +161,7 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
     // When it stays dark or lit
 
     private fun Film.change(before: Look, after: Look) = with(canvas) {
-        colour(after.ground)
-        drawRect(0f, 0f, after.width, after.height)
+        fill(after.ground)
         steps(before, after)
         swap(before, after, before.button, after.button)
         swap(before, after, before.offer, after.offer)
@@ -196,8 +198,7 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
         val opens = ease(0.08f, 0.5f, Ease.BOTH) * reach + 0.5f
         save {
             clipPath(circle(middle.centerX().rf, middle.centerY().rf, opens.flush()))
-            colour(after.ground)
-            drawRect(0f, 0f, after.width, after.height)
+            fill(after.ground)
             stairs(after, after.heights.map { after.height * (1 - it) })
             if (new != null) button(after, new)
         }
