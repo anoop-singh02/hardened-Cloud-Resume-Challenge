@@ -32,7 +32,12 @@ data class Event(
     val note: String = "",
 ) {
     @Serializable
-    enum class What { RANG, STOPPED, UNANSWERED, SWITCHED_OFF, SWITCHED_ON, CHANGED, SILENT, RESTARTED, UPDATED }
+    enum class What {
+        RANG, STOPPED, UNANSWERED, SWITCHED_OFF, SWITCHED_ON, CHANGED, SILENT, RESTARTED, UPDATED,
+
+        /** The app crashed, was stopped from outside, or could not do something but went on. */
+        CRASHED, ENDED, FAILED,
+    }
 
     val moment: Instant get() = Instant.ofEpochMilli(at)
     val from: Instant get() = Instant.ofEpochMilli(first)
@@ -59,7 +64,8 @@ object Record {
 
     fun List<Event>.with(event: Event): List<Event> {
         val oldest = event.moment.minus(KEPT).toEpochMilli()
-        return (filter { it.at >= oldest } + event).takeLast(MOST)
+        // Some things are only found out about later, such as a crash.
+        return (filter { it.at >= oldest } + event).sortedBy { it.at }.takeLast(MOST)
     }
 
     fun write(record: List<Event>): String = json.encodeToString(events, record)
@@ -160,9 +166,11 @@ fun RecordedDay.lines(words: Wording): List<Line> = events.mapIndexedNotNull { i
             Line(words.clock(event.from), listOf(rang(event, end, words), event.note, end?.takeIf { it.what != Event.What.RANG }?.note.orEmpty()).sentences())
         }
         Event.What.STOPPED, Event.What.UNANSWERED -> null
-        else -> Line(words.second(event.moment), listOf(words.sentence(event), event.note).sentences(), event.what == Event.What.SILENT)
+        else -> Line(words.second(event.moment), listOf(words.sentence(event), event.note).sentences(), event.what in BAD)
     }
 }
+
+private val BAD = setOf(Event.What.SILENT, Event.What.CRASHED, Event.What.ENDED, Event.What.FAILED)
 
 private val ENDS = setOf(Event.What.RANG, Event.What.STOPPED, Event.What.UNANSWERED)
 
@@ -172,7 +180,8 @@ private fun rang(event: Event, end: Event?, words: Wording): String {
     return when (end?.what) {
         Event.What.STOPPED -> "$rang for ${words.length(Duration.between(event.moment, end.moment))}, stopped${place(end)}"
         Event.What.UNANSWERED -> "$rang for ${words.length(Duration.between(event.moment, end.moment))}, nobody stopped it"
-        Event.What.RANG -> "$rang until the next one, nobody stopped it"
+        // The same one again: the app crashed, and Android brought it back.
+        Event.What.RANG -> if (end.first == event.first) rang else "$rang until the next one, nobody stopped it"
         else -> rang
     }
 }
@@ -189,6 +198,9 @@ private fun Wording.sentence(event: Event): String = when (event.what) {
     Event.What.CHANGED -> "Alarm times changed${place(event)}"
     Event.What.RESTARTED -> "The phone restarted"
     Event.What.UPDATED -> "The app updated itself"
+    Event.What.CRASHED -> "The app crashed"
+    Event.What.ENDED -> "The app was stopped"
+    Event.What.FAILED -> "Something in the app failed"
     Event.What.RANG, Event.What.STOPPED, Event.What.UNANSWERED -> ""
 }
 
@@ -206,7 +218,7 @@ data class Morning(val date: LocalDate, val text: String, val bad: Boolean)
 
 fun List<Event>.lastMorning(words: Wording, zone: ZoneId): Morning? {
     val day = days(zone).firstOrNull { day -> day.events.any { it.what == Event.What.RANG || it.what == Event.What.SILENT } } ?: return null
-    val rang = day.events.filter { it.what == Event.What.RANG }
+    val rang = day.events.filter { it.what == Event.What.RANG }.distinctBy { it.first }
     val counted = when {
         rang.isEmpty() -> "No alarm rang."
         rang.size == 1 -> "The ${words.clock(rang.single().from)} alarm rang."

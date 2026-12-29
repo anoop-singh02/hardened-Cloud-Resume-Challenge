@@ -28,8 +28,8 @@ import app.alarmswitch.core.tidied
 import app.alarmswitch.core.underWay
 import app.alarmswitch.ring.PhoneSounds
 import app.alarmswitch.ring.RingService
-import app.alarmswitch.ui.problems
 import app.alarmswitch.widget.SwitchWidget
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -69,23 +69,27 @@ class Alarms private constructor(private val app: Context) {
     fun change(where: Where? = Where.APP, edit: Book.(now: Instant, zone: ZoneId) -> Book) {
         val now = Time.now()
         val zone = ZoneId.systemDefault()
-        noteSilence(now, zone)
+        aside("Looking for silent alarms") { noteSilence(now, zone) }
         val before = state.value
         val after = before.edit(now, zone).tidied(now, zone)
         state.value = after
         if (after != before) {
             store.save(after)
-            before.difference(after, now, zone, where)?.let(diary::add)
-            // What the new alarms would have rung before this moment is not missing.
-            memory.watch = memory.watch?.copy(until = now)
+            aside("Taking notes") {
+                before.difference(after, now, zone, where)?.let(diary::add)
+                // What the new alarms would have rung before this moment is not missing.
+                memory.watch = memory.watch?.copy(until = now)
+            }
         }
         // The clock was set back. What rang after this moment is still to come, and has to ring then.
         if (memory.lastRang?.isAfter(now.plus(EARLY)) == true) memory.lastRang = null
         scheduler.apply(after.osPlan(now, zone, memory.lastRang))
         memory.plannedAt = now
 
-        val look = after.look(now, zone)
-        if (!look.on || look.stretch!!.first.at > now) Notices.clearBetween(app)
+        aside("Clearing a notification") {
+            val look = after.look(now, zone)
+            if (!look.on || look.stretch!!.first.at > now) Notices.clearBetween(app)
+        }
         redraw()
     }
 
@@ -117,10 +121,15 @@ class Alarms private constructor(private val app: Context) {
         val alarm = due(at)
         if (alarm != null && alarm.at != memory.lastRang) {
             memory.lastRang = alarm.at
-            RingService.start(app, alarm)
-            diary.add(Event.of(Time.now(), Event.What.RANG, listOf(alarm), note = app.problems().joinToString(". ") { it.title }))
+            if (!RingService.start(app, alarm)) ringOnceMore(alarm)
         }
         sync()
+    }
+
+    /** Android did not let [alarm] ring just now. Once it has woken the app for it again, it will. */
+    fun ringOnceMore(alarm: Occurrence) {
+        memory.lastRang = null
+        scheduler.ringLate(alarm.at)
     }
 
     fun due(at: Instant): Occurrence? = state.value.due(at, Time.now(), ZoneId.systemDefault())
@@ -136,7 +145,7 @@ class Alarms private constructor(private val app: Context) {
         val now = Time.now()
         val zone = ZoneId.systemDefault()
         val missed = memory.plannedAt?.let { state.value.missed(it, now, zone) }?.takeIf { it.at != memory.lastRang }
-        noteSilence(now, zone, except = missed?.at)
+        aside("Looking for silent alarms") { noteSilence(now, zone, except = missed?.at) }
         sync()
         if (missed != null) scheduler.ringLate(missed.at)
     }
@@ -158,15 +167,26 @@ class Alarms private constructor(private val app: Context) {
         if (silent.isNotEmpty()) diary.add(Event.of(now, Event.What.SILENT, silent))
     }
 
+    /** Writes down how the app ended before, if there was anything wrong with that. */
+    fun noteEndings() = aside("Looking for crashes") {
+        val since = memory.endingsSeen ?: Time.now().minus(Duration.ofDays(2))
+        val crashes = diary.events.value.filter { it.what == Event.What.CRASHED }
+        app.endings(since)
+            // This app has already written down most of its crashes, and knows more about them.
+            .filterNot { ending -> ending.what == Event.What.CRASHED && crashes.any { ending.at - it.at in 0..60_000 } }
+            .forEach(diary::add)
+        memory.endingsSeen = Time.now()
+    }
+
     /** Deletes copied sounds that no set uses any more. */
     fun forgetOldSounds() = PhoneSounds.keepOnly(app, state.value.sets.mapTo(HashSet()) { it.sound })
 
     /** Redraws everything outside the app that shows the alarms. */
     fun redraw() {
         if (!app.getSystemService(UserManager::class.java).isUserUnlocked) return
-        readWallpaper()
-        SwitchWidget.redraw(app)
-        SwitchTile.redraw(app)
+        aside("Reading the wallpaper") { readWallpaper() }
+        aside("Drawing the widget") { SwitchWidget.redraw(app) }
+        aside("Drawing the tile") { SwitchTile.redraw(app) }
     }
 
     fun palette(): Palette = Palette.of(state.value.settings.colour, wallpaper.value)

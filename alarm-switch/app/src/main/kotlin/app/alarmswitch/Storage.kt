@@ -69,7 +69,7 @@ internal class Store(context: Context) {
 /** Keeps what happened to them. [recall] is asked once, by the first version that keeps a record. */
 internal class Diary(context: Context, recall: () -> List<Event>) {
     private val file = TextFile(context, "record.json")
-    private val state = MutableStateFlow(Record.read(file.read()) ?: recall().also(::keep))
+    private val state = MutableStateFlow(Record.read(file.read()) ?: begin(recall))
 
     val events: StateFlow<List<Event>> = state.asStateFlow()
 
@@ -77,6 +77,14 @@ internal class Diary(context: Context, recall: () -> List<Event>) {
     fun add(event: Event) {
         state.value = state.value.with(event).also(::keep)
     }
+
+    private fun begin(recall: () -> List<Event>): List<Event> = try {
+        recall()
+    } catch (e: Exception) {
+        // The alarms do not depend on this, and have to work without it.
+        Log.e(TAG, "Could not find out what happened before", e)
+        emptyList()
+    }.also(::keep)
 
     private fun keep(events: List<Event>) = file.write(Record.write(events))
 }
@@ -111,6 +119,11 @@ internal class Memory(context: Context) {
         set(value) = prefs.edit {
             putString("watch", value?.run { "${until.toEpochMilli()} ${startedAt.toEpochMilli()} $starts ${zone.id}" })
         }
+
+    /** Up to when it is known how the app itself has ended. */
+    var endingsSeen: Instant?
+        get() = moment("endingsSeen")
+        set(value) = prefs.edit { putLong("endingsSeen", value?.toEpochMilli() ?: 0) }
 
     /** The phone's own alarm volume, while an alarm has it turned up. */
     var ownVolume: Int?

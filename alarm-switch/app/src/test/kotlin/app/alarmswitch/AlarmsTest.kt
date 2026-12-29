@@ -1,6 +1,9 @@
 package app.alarmswitch
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Intent
+import android.os.Process
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.OffMeans
 import app.alarmswitch.core.Where
@@ -18,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowActivityManager
 
 /** What Android is told to ring, and what happens when it does. */
 @RunWith(RobolectricTestRunner::class)
@@ -235,6 +239,73 @@ class AlarmsTest {
             ),
             night.record(),
         )
+    }
+
+    @Test
+    fun `how the app ended before is in the record, if anything was wrong with that`() {
+        val android = shadowOf(night.app.getSystemService(ActivityManager::class.java))
+        fun ended(minute: Int, reason: Int, description: String) = android.addApplicationExitInfo(
+            ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder().setPackageUid(Process.myUid()).setReason(reason)
+                .setTimestamp(june(8, 6, minute).toEpochMilli()).setDescription(description).build(),
+        )
+        night.with(MORNING)
+        night.nextRing()
+        ended(1, ApplicationExitInfo.REASON_CRASH, "crash")
+        ended(2, ApplicationExitInfo.REASON_LOW_MEMORY, "making room")
+        ended(3, ApplicationExitInfo.REASON_USER_REQUESTED, "remove task")
+        ended(4, ApplicationExitInfo.REASON_USER_REQUESTED, "stop it")
+        night.at(june(8, 9))
+        night.alarms.memory.endingsSeen = null
+        repeat(2) { night.alarms.noteEndings() }
+        assertEquals(
+            listOf("6:00 AM  Rang.", "6:01:00 AM  The app crashed. Android says: crash.", "6:04:00 AM  The app was stopped. Android says: stop it."),
+            night.record(),
+        )
+    }
+
+    @Test
+    fun `a crash is written down with its reason, and only once`() {
+        val thread = Thread { error("Out of ink") }
+        thread.start()
+        thread.join()
+        val android = shadowOf(night.app.getSystemService(ActivityManager::class.java))
+        android.addApplicationExitInfo(
+            ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder().setPackageUid(Process.myUid())
+                .setReason(ApplicationExitInfo.REASON_CRASH).setTimestamp(Time.now().toEpochMilli() + 300).build(),
+        )
+        night.alarms.memory.endingsSeen = null
+        night.at(june(7, 21, 11))
+        night.alarms.noteEndings()
+        val line = night.record().single()
+        assertTrue("9:10:00 PM  The app crashed. java.lang.IllegalStateException: Out of ink at app.alarmswitch.AlarmsTest" in line, line)
+    }
+
+    @Test
+    fun `an alarm rings even if the widget cannot be drawn`() {
+        night.with(MORNING)
+        PhoneWidgets.broken = true
+        assertEquals(june(8, 6), night.nextRing())
+        assertEquals(june(8, 6), RingService.ringing.value?.at)
+        night.tap(TapReceiver.STOP)
+        assertEquals(june(8, 6, 5), night.nextRing())
+        val failures = night.record().filter { "failed" in it }
+        assertEquals(listOf("6:00:00 AM  Something in the app failed. Drawing the widget: java.lang.IllegalStateException: No paper"), failures.map { it.substringBefore(" at ") })
+    }
+
+    @Test
+    fun `an alarm that Android does not let ring is tried again until it does`() {
+        night.with(MORNING)
+        night.refuse = true
+        assertEquals(june(8, 6), night.nextRing())
+        assertNull(RingService.ringing.value)
+        assertEquals(june(8, 6, 0, 2), night.nextRing())
+        assertNull(RingService.ringing.value)
+        night.refuse = false
+        assertEquals(june(8, 6, 0, 4), night.nextRing())
+        assertEquals(june(8, 6), RingService.ringing.value?.at)
+        night.tap(TapReceiver.STOP)
+        assertEquals(june(8, 6, 5), night.nextRing())
+        assertEquals("6:00 AM  Rang for 1 s, stopped on the widget.", night.record().first())
     }
 
     @Test

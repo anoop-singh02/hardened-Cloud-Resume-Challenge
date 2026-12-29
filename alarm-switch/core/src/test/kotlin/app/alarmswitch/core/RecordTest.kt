@@ -143,6 +143,23 @@ class RecordTest {
     }
 
     @Test
+    fun `a crash stands where it happened, and an alarm that came back after it counts once`() {
+        val stopped = Event(december(28, 6, 1).toEpochMilli(), Event.What.STOPPED, where = Where.WIDGET)
+        val crash = Event(december(28, 6, 0, 10).toEpochMilli(), Event.What.CRASHED, note = "Out of ink")
+        val again = rang(0).copy(at = december(28, 6, 0, 12).toEpochMilli())
+        val events = listOf(rang(0), again, stopped).with(crash)
+        assertEquals(
+            listOf(
+                Line("6:00 AM", "Rang."),
+                Line("6:00:10 AM", "The app crashed. Out of ink.", bad = true),
+                Line("6:00 AM", "Rang for 48 s, stopped on the widget."),
+            ),
+            events.lines(),
+        )
+        assertEquals("The 6:00 AM alarm rang.", events.lastMorning(words, ZONE)!!.text)
+    }
+
+    @Test
     fun `the others say when they happened to the second`() {
         val at = december(28, 6, 3, 7)
         val events = listOf(

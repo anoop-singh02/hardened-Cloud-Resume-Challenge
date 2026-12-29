@@ -10,7 +10,8 @@ PART says what to try. Each can have an emulator of its own, which saves time.
              app update itself and wakes up to the new version the morning after.
     touches  Does what half-asleep fingers do after Stop, and makes sure that the rest still rings.
     sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
-             else the clock is moved, and a phone that sleeps may behave in another way.
+             else the clock is moved, and a phone that sleeps may behave in another way. Then it
+             makes the app crash while an alarm rings.
 
 THIS and NEXT are folders made by "gradlew :app:publication -Pupdates=http://10.0.2.2:8123/", the
 second from a higher version. One emulator has to be running. Screenshots go to phone-test/.
@@ -480,10 +481,10 @@ def touch_the_alarm_screen(monday):
 
 
 def touch_the_widget(tuesday):
-    wake_up(1, 6, 0, asleep=False)
-    # On a phone in use, a ringing alarm is a notification that lies over the top of the home screen.
-    touch((540, 260), hold=120, to=(540, 10))
-    time.sleep(2)
+    # On a phone in use, the alarm is a notification that lies over the top of the home screen, and
+    # over the widget. Whoever goes home from the alarm screen has only the widget there.
+    wake_up(1, 6, 0)
+    go_home()
     pill = middle(until("Stop on the widget", lambda: on_the_widget("pill")))
     shot("4-widget-ringing")
     touch(pill)
@@ -549,8 +550,8 @@ def touch_the_tile(wednesday):
 
 
 def read_the_record(*expected):
-    shell(f"am start -W -n {APP}/.ui.MainActivity")
-    until("the main screen", lambda: find("Next 7 days"))
+    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.ui.MainActivity")
+    until("the main screen", lambda: find("Settings"))
     for _ in range(4):
         shell("input swipe 200 1800 200 400 300")
     shot("8-main-screen-below")
@@ -587,6 +588,25 @@ def sleep_until_the_next_one(monday):
     shell("dumpsys battery reset; dumpsys deviceidle unforce")
 
 
+def crash(monday):
+    """Nothing like this should ever happen, but if it does, it must not cost the rest of the morning."""
+    shell("settings put global hide_error_dialogs 1")
+    wake_up(0, 6, 10)
+    before = shell(f"pidof {APP}")
+    shell(f"am crash {APP}")
+    until("the app to be back", lambda: shell(f"pidof {APP}") not in ("", before), 60)
+    until("the same alarm again", sounding, 60)
+    say("an alarm comes back if the app crashes while it rings")
+    until("the alarm screen", lambda: "RingActivity" in on_top())
+    tap("Stop")
+    until("silence", lambda: not sounding())
+    first_ring(monday + 900, "6:15 is next")
+    wake_up(0, 6, 15)
+    tap("Stop")
+    first_ring(monday + 1200, "it rings, and 6:20 is next")
+    shell("logcat -b crash -c")
+
+
 def no_crashes():
     make_sure("the app never crashes", f"Process: {APP}" not in shell("logcat -d -b crash"))
 
@@ -618,7 +638,9 @@ def touches(monday, _):
 
 def sleep(monday, _):
     sleep_until_the_next_one(monday)
-    read_the_record("Rang for .*, stopped on the alarm screen\\.")
+    no_crashes()
+    crash(monday)
+    read_the_record("Rang for .*, stopped on the alarm screen\\.", "The app crashed\\. .*shell-induced crash.*")
 
 
 def main():

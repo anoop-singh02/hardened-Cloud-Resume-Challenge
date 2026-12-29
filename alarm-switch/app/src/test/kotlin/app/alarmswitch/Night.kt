@@ -2,6 +2,7 @@ package app.alarmswitch
 
 import android.app.AlarmManager
 import android.app.Application
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -55,6 +56,9 @@ class Night(private val start: Instant) : ExternalResource() {
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
     private var service: ServiceController<RingService>? = null
     private var starts = 0
+
+    /** Android does not let the app ring at the moment. */
+    var refuse = false
     private var running = Duration.ofHours(30)
 
     override fun before() {
@@ -64,12 +68,15 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.clock = Clock.fixed(start, NEW_YORK)
         Time.running = { running }
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
+        PhoneWidgets.broken = false
         startApp()
     }
 
     override fun after() {
         service?.destroy()
         Time.clock = Clock.systemUTC()
+        // Each test starts the app once more, and only the last one should notice a crash.
+        Thread.setDefaultUncaughtExceptionHandler(null)
     }
 
     /** The app keeps one copy of each for as long as it runs. This is a fresh start, as every test gets. */
@@ -100,7 +107,7 @@ class Night(private val start: Instant) : ExternalResource() {
         val alarm = clock.scheduledAlarms.filter { it.alarmClockInfo != null }.minBy { it.triggerAtMs }
         val time = Instant.ofEpochMilli(alarm.triggerAtMs)
         at(time)
-        clock.scheduledAlarms.remove(alarm)
+        app.getSystemService(AlarmManager::class.java).cancel(alarm.operation!!)
         alarm.operation!!.deliver()
         return time
     }
@@ -111,7 +118,7 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.clock = Clock.fixed(time, NEW_YORK)
         val passed = clock.scheduledAlarms
             .filter { it.alarmClockInfo != null && it.triggerAtMs <= time.toEpochMilli() }.sortedBy { it.triggerAtMs }
-        clock.scheduledAlarms.removeAll(passed.toSet())
+        passed.forEach { app.getSystemService(AlarmManager::class.java).cancel(it.operation!!) }
         passed.forEach { it.operation!!.deliver() }
         event(Intent.ACTION_TIME_CHANGED)
     }
@@ -128,6 +135,7 @@ class Night(private val start: Instant) : ExternalResource() {
         while (true) {
             val intent = shadowOf(app).nextStartedService ?: break
             val running = service ?: Robolectric.buildService(RingService::class.java).create().also { service = it }
+            shadowOf(running.get()).setThrowInStartForeground(if (refuse) ForegroundServiceStartNotAllowedException("Not now") else null)
             // Android takes a service's old notification away when it puts up another. This stand-in leaves it.
             notifications.cancel(shadowOf(running.get()).lastForegroundNotificationId)
             running.get().onStartCommand(intent, 0, ++starts)

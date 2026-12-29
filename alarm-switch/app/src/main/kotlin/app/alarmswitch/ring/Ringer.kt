@@ -12,11 +12,12 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
+import app.alarmswitch.Alarms
 import app.alarmswitch.R
 import app.alarmswitch.TAG
+import app.alarmswitch.aside
 import app.alarmswitch.core.Sounds
 import app.alarmswitch.core.Volume
-import java.io.IOException
 
 /**
  * Makes the noise: a sound that climbs to its loudness, and vibration to match.
@@ -58,11 +59,12 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         this.fadeInSeconds = fadeInSeconds
         target = loudness
         ringing = true
-        shortfallDb = AlarmVolume.raise(context, this)
-        audio.requestAudioFocus(focus)
+        val alarms = Alarms.of(context)
+        alarms.aside("Turning up the alarm volume") { shortfallDb = AlarmVolume.raise(context, this) }
+        alarms.aside("Asking others to be quiet") { audio.requestAudioFocus(focus) }
         open()
         climb.run()
-        if (vibrate) vibrator.vibrate(buzz(loudness), ALARM_VIBRATION) else vibrator.cancel()
+        alarms.aside("Vibrating") { if (vibrate) vibrator.vibrate(buzz(loudness), ALARM_VIBRATION) else vibrator.cancel() }
     }
 
     /** Makes this one alarm louder or quieter, for the volume keys. */
@@ -77,11 +79,12 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         ringing = false
         player?.release()
         player = null
-        vibrator.cancel()
-        audio.abandonAudioFocusRequest(focus)
-        AlarmVolume.restore(context, this)
         level = 0f
         onLevel(level)
+        val alarms = Alarms.of(context)
+        alarms.aside("Ending the vibration") { vibrator.cancel() }
+        alarms.aside("Letting others play again") { audio.abandonAudioFocusRequest(focus) }
+        alarms.aside("Putting the alarm volume back") { AlarmVolume.restore(context, this) }
     }
 
     fun release() {
@@ -137,17 +140,11 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             player.prepare()
             player.start()
             player
-        } catch (e: IOException) {
-            unplayable(player, name, e)
-        } catch (e: IllegalStateException) {
-            unplayable(player, name, e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not play $name", e)
+            player.release()
+            null
         }
-    }
-
-    private fun unplayable(player: MediaPlayer, name: String, reason: Exception): MediaPlayer? {
-        Log.e(TAG, "Could not play $name", reason)
-        player.release()
-        return null
     }
 
     private fun buzz(loudness: Int): VibrationEffect {

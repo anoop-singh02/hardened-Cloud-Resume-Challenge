@@ -1,5 +1,6 @@
 package app.alarmswitch.ring
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -8,13 +9,17 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import app.alarmswitch.Alarms
 import app.alarmswitch.Notices
+import app.alarmswitch.TAG
 import app.alarmswitch.Time
+import app.alarmswitch.aside
 import app.alarmswitch.core.Event
 import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.restAfter
+import app.alarmswitch.ui.problems
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -45,22 +50,35 @@ class RingService : Service() {
 
         // Android wants a notification even if the alarm was switched off a moment ago. The number
         // alternates because only a new notification brings up the alarm screen.
-        startForeground(
-            if (startId % 2 == 0) EVEN_ID else ODD_ID,
-            Notices.ringing(this, shown, rest),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
-        )
+        try {
+            startForeground(
+                if (startId % 2 == 0) EVEN_ID else ODD_ID,
+                Notices.ringing(this, shown, rest),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
+            )
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            // After a crash, Android brings this service back, but not its right to ring.
+            Log.w(TAG, "Not allowed to ring any more", e)
+            if (alarm != null) alarms.ringOnceMore(alarm)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (alarm != null) ring(alarm) else if (shown == null) leave()
         return START_REDELIVER_INTENT
     }
 
     private fun ring(alarm: Occurrence) {
         now.value = alarm
-        Notices.clearBetween(this)
         ringer.play(alarm.set.sound, alarm.slot.loudness, alarm.set.fadeInSeconds, alarm.set.vibrate)
+        Notices.clearBetween(this)
         main.removeCallbacks(giveUp)
         main.postDelayed(giveUp, Duration.ofMinutes(alarm.set.ringMinutes.toLong()).toMillis())
-        Alarms.of(this).redraw()
+
+        val alarms = Alarms.of(this)
+        alarms.aside("Taking notes") {
+            alarms.diary.add(Event.of(Time.now(), Event.What.RANG, listOf(alarm), note = problems().joinToString(". ") { it.title }))
+        }
+        alarms.redraw()
     }
 
     private fun end(how: Event.What, where: Where? = null) {
@@ -72,9 +90,11 @@ class RingService : Service() {
         ringer.stop()
 
         val alarms = Alarms.of(this)
-        alarms.diary.add(Event.of(at, how, listOf(alarm), where, ringer.trouble))
-        val rest = alarms.book.value.restAfter(alarm, ZoneId.systemDefault())?.after(at)
-        if (rest != null) Notices.between(this, rest) else if (how == Event.What.UNANSWERED) Notices.unanswered(this, alarm)
+        alarms.aside("Taking notes") { alarms.diary.add(Event.of(at, how, listOf(alarm), where, ringer.trouble)) }
+        alarms.aside("Saying when the next one rings") {
+            val rest = alarms.book.value.restAfter(alarm, ZoneId.systemDefault())?.after(at)
+            if (rest != null) Notices.between(this, rest) else if (how == Event.What.UNANSWERED) Notices.unanswered(this, alarm)
+        }
         alarms.redraw()
         leave()
     }
@@ -114,16 +134,23 @@ class RingService : Service() {
         /** How loud it is so far, from 0 to 100. */
         val level: StateFlow<Float> = loudness.asStateFlow()
 
-        fun start(context: Context, alarm: Occurrence) {
+        /** False if Android does not allow it at this moment. */
+        fun start(context: Context, alarm: Occurrence): Boolean {
             // Without this the phone may fall asleep again between here and the first sound.
             val lock = awake ?: context.getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarmswitch:ringing")
                 .apply { setReferenceCounted(false) }
                 .also { awake = it }
             lock.acquire(Duration.ofMinutes(alarm.set.ringMinutes + 1L).toMillis())
-            context.startForegroundService(
-                Intent(context, RingService::class.java).putExtra(AT, alarm.at.toEpochMilli()),
-            )
+            return try {
+                context.startForegroundService(
+                    Intent(context, RingService::class.java).putExtra(AT, alarm.at.toEpochMilli()),
+                )
+                true
+            } catch (e: ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "Not allowed to ring", e)
+                false
+            }
         }
 
         /** Whether one was stopped so recently that another tap is probably still meant for it. */
