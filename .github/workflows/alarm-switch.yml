@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, widgets, update, morning, sleep]
+        part: [day, touches, widgets, later, update, morning, sleep]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -123,7 +123,7 @@ jobs:
       - name: Use the app on it
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
       - name: Look
-        if: always() && (matrix.part == 'widgets' || matrix.part == 'update')
+        if: always() && (matrix.part == 'widgets' || matrix.part == 'later' || matrix.part == 'update')
         run: |
           pip install --break-system-packages --quiet pillow
           python3 - <<'EOF'
