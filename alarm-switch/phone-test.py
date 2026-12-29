@@ -1109,6 +1109,22 @@ def touches(monday, _):
     shell("input keyevent KEYCODE_HOME")
 
 
+def look_at_the_list():
+    for _ in range(2):
+        shell("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+    touch((540, 1000), hold=1200)
+    time.sleep(3)
+    shot("list-1")
+    for name, pattern in (("list-2", "Widgets"), ("list-3", "Alarm Switch.*")):
+        node = find(pattern)
+        if node is not None:
+            touch(middle(node))
+            time.sleep(4)
+            shot(name)
+    shell("input keyevent KEYCODE_HOME")
+
+
 def widgets(monday, _):
     tap("Choose a widget", scroll=True)
     time.sleep(9)
@@ -1123,7 +1139,9 @@ def widgets(monday, _):
     switch_on_the_widgets(monday)
     touch_them_by_accident(monday)
     start_the_home_screen_again()
+    look_at_the_list()
     a_morning_with_them(monday)
+    print(shell("logcat -d -s AlarmSwitch | grep FILM"))
 
 
 def update(monday, newer):

@@ -122,6 +122,22 @@ jobs:
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
+      - name: Look
+        if: always() && (matrix.part == 'widgets' || matrix.part == 'update')
+        run: |
+          pip install --break-system-packages --quiet pillow
+          python3 - <<'EOF'
+          import base64, io, pathlib
+          from PIL import Image
+          for file in sorted(pathlib.Path("phone-test").glob("*.png")):
+              picture = Image.open(file).convert("RGB")
+              share = 0.5 if picture.width == 1080 and picture.height == 2400 else 0.6
+              out = io.BytesIO()
+              picture.resize((round(picture.width * share), round(picture.height * share)), Image.LANCZOS).save(out, "WEBP", quality=62, method=6)
+              text = base64.b64encode(out.getvalue()).decode()
+              for at in range(0, len(text), 3000):
+                  print(f"IMG|{file.stem}|{text[at:at + 3000]}")
+          EOF
       - uses: actions/upload-artifact@v4
         if: always()
         with:

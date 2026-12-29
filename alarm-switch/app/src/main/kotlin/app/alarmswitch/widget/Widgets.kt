@@ -123,7 +123,8 @@ internal object Widgets {
     }
 
     private fun film(before: WidgetDrawing, now: WidgetDrawing, size: SizeF): ByteArray? = try {
-        now.film(before, size, Time.now())
+        val began = SystemClock.uptimeMillis()
+        now.film(before, size, Time.now()).also { Log.i(TAG, "FILM ${now::class.java.simpleName} ${SystemClock.uptimeMillis() - began} ms ${it.size} bytes") }
     } catch (e: Exception) {
         Log.e(TAG, "Could not make a film", e)
         null
