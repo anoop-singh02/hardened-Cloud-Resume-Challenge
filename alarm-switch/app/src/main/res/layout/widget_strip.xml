@@ -53,22 +53,28 @@
                 android:text="Tomorrow, 25 alarms" />
         </LinearLayout>
 
-        <Switch
-            android:id="@+id/toggle"
+        <FrameLayout
+            android:id="@+id/flip"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
-            android:background="@null"
-            android:checked="true"
-            android:gravity="center_vertical"
             android:paddingStart="12dp"
-            android:paddingEnd="20dp"
-            android:thumb="@drawable/switch_knob"
-            android:thumbTint="@color/lit"
-            android:track="@drawable/switch_track"
-            android:trackTint="@color/ink" />
+            android:paddingEnd="20dp">
+
+            <Switch
+                android:id="@+id/toggle"
+                style="@style/WidgetSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:checked="true"
+                android:thumb="@drawable/switch_knob"
+                android:thumbTint="@color/lit"
+                android:track="@drawable/switch_track"
+                android:trackTint="@color/ink" />
+        </FrameLayout>
 
         <TextView
-            android:id="@+id/stop"
+            android:id="@+id/pill"
             style="@style/WidgetText.Button"
             android:layout_width="wrap_content"
             android:layout_height="46dp"

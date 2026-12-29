@@ -53,22 +53,27 @@
             android:gravity="center_vertical" />
     </LinearLayout>
 
-    <!-- A Switch leaves its padding out when it measures itself, so its height is spelled out. -->
-    <Switch
-        android:id="@+id/toggle"
+    <FrameLayout
+        android:id="@+id/flip"
         android:layout_width="wrap_content"
-        android:layout_height="94dp"
+        android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:background="@null"
         android:paddingStart="16dp"
         android:paddingTop="20dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="20dp"
-        android:thumb="@drawable/switch_knob_large"
-        android:track="@drawable/switch_track_large" />
+        android:paddingBottom="20dp">
+
+        <Switch
+            android:id="@+id/toggle"
+            style="@style/WidgetSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumb="@drawable/switch_knob_large"
+            android:track="@drawable/switch_track_large" />
+    </FrameLayout>
 
     <TextView
-        android:id="@+id/stop"
+        android:id="@+id/pill"
         style="@style/WidgetText.Button"
         android:layout_width="wrap_content"
         android:layout_height="54dp"

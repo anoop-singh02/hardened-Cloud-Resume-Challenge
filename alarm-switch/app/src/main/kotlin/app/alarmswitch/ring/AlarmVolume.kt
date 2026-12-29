@@ -22,9 +22,11 @@ internal object AlarmVolume {
         val memory = Alarms.of(context).memory
         val max = audio.getStreamMaxVolume(STREAM_ALARM)
         val own = audio.getStreamVolume(STREAM_ALARM)
+        // Before the first of them asks, the slider is where its owner left it.
+        val untouched = users.isEmpty() || memory.ownVolume == null
         users += user
         if (own == max) return 0f
-        if (memory.ownVolume == null) memory.ownVolume = own
+        if (untouched) memory.ownVolume = own
         set(audio, max)
 
         val reached = audio.getStreamVolume(STREAM_ALARM)
@@ -40,8 +42,14 @@ internal object AlarmVolume {
         val memory = Alarms.of(context).memory
         val own = memory.ownVolume ?: return
         val audio = context.getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(STREAM_ALARM)
         // If someone moved the slider meanwhile, that is where they want it.
-        if (audio.getStreamVolume(STREAM_ALARM) == audio.getStreamMaxVolume(STREAM_ALARM)) set(audio, own)
+        if (audio.getStreamVolume(STREAM_ALARM) == max) {
+            set(audio, own)
+            // Android only listens to an app that rings or is on the screen, and does not say so.
+            // Remembered, it is put back when the app is opened or the next alarm ends.
+            if (audio.getStreamVolume(STREAM_ALARM) == max) return
+        }
         memory.ownVolume = null
     }
 

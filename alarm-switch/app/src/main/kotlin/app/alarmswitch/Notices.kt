@@ -10,6 +10,7 @@ import android.graphics.drawable.Icon
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Stretch
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.face
 import app.alarmswitch.core.look
 import app.alarmswitch.ring.RingActivity
@@ -66,14 +67,27 @@ internal object Notices {
             if (alarm != null) {
                 setFullScreenIntent(screen, true)
                 // Swiping it away has to mean something, and the sound must not carry on without it.
-                setDeleteIntent(tap(context, TapReceiver.STOP))
+                setDeleteIntent(tap(context, TapReceiver.STOP, Where.NOTIFICATION))
                 addAction(action(context, "Stop", TapReceiver.STOP))
-                if (rest != null) addAction(action(context, "I'm up", TapReceiver.FINISH))
+                if (rest != null) addAction(imUp(context))
             }
         }
     }
 
-    /** One alarm was stopped and more are coming: says when, and offers to cancel them. */
+    /**
+     * Turns the notification [id] of a ringing alarm into one that says how that ended, before it goes.
+     * On a phone in use, Android keeps showing it for a few seconds after that. If the display were
+     * switched off just then, Android would turn it on again for the alarm screen, unless that is gone.
+     */
+    fun over(context: Context, id: Int, alarm: Occurrence, how: String) = post(context, id, RINGING) {
+        setContentTitle("${context.wording().clock(alarm.at)} alarm")
+        setContentText(how)
+        setCategory(Notification.CATEGORY_ALARM)
+        setVisibility(Notification.VISIBILITY_PUBLIC)
+        setOnlyAlertOnce(true)
+    }
+
+    /** One alarm was stopped and more are coming: says when, and offers to switch them off. */
     fun between(context: Context, rest: Stretch) {
         val words = context.wording()
         val next = rest.first.at
@@ -84,9 +98,12 @@ internal object Notices {
             setVisibility(Notification.VISIBILITY_PUBLIC)
             setShowWhen(false)
             setTimeoutAfter(Duration.between(Time.now(), next).toMillis().coerceAtLeast(1))
-            addAction(action(context, "I'm up", TapReceiver.FINISH))
+            addAction(imUp(context))
         }
     }
+
+    /** Asks before it does anything: on the lock screen, this button is easily touched by accident. */
+    private fun imUp(context: Context) = action(context, "I'm up", RingActivity.ask(context, Where.NOTIFICATION))
 
     fun clearBetween(context: Context) = context.notifications.cancel(BETWEEN_ID)
 
@@ -164,14 +181,11 @@ internal object Notices {
             .apply(fill)
             .build()
 
-    private fun action(context: Context, label: String, action: String): Notification.Action =
-        Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_logo), label, tap(context, action))
-            .build()
-}
+    private fun action(context: Context, label: String, action: String) =
+        action(context, label, tap(context, action, Where.NOTIFICATION))
 
-/** A tap that reaches [TapReceiver]. */
-internal fun tap(context: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
-    context, 0, Intent(context, TapReceiver::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
-)
+    private fun action(context: Context, label: String, onTap: PendingIntent): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_logo), label, onTap).build()
+}
 
 private val Context.notifications: NotificationManager get() = getSystemService(NotificationManager::class.java)

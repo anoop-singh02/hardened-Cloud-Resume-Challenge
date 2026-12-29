@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.Why
 import app.alarmswitch.core.face
+import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.MainActivity
 import java.time.ZoneId
@@ -20,11 +22,14 @@ class SwitchTile : TileService() {
         val alarms = Alarms.of(this)
         val face = face()
         when {
-            RingService.ringing.value != null -> RingService.stop()
+            RingService.ringing.value != null -> RingService.stop(Where.TILE)
+            // A second tap on Stop must not be taken for one on the switch.
+            RingService.justStopped -> Unit
             face.why == Why.EMPTY -> startActivityAndCollapse(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
-            else -> alarms.switch(!face.on)
+            face.begun -> startActivityAndCollapse(RingActivity.ask(this, Where.TILE))
+            else -> alarms.switch(!face.on, Where.TILE)
         }
         show()
     }

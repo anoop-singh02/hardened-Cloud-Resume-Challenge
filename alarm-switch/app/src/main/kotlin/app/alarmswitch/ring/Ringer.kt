@@ -12,11 +12,12 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
+import app.alarmswitch.Alarms
 import app.alarmswitch.R
 import app.alarmswitch.TAG
+import app.alarmswitch.aside
 import app.alarmswitch.core.Sounds
 import app.alarmswitch.core.Volume
-import java.io.IOException
 
 /**
  * Makes the noise: a sound that climbs to its loudness, and vibration to match.
@@ -28,6 +29,11 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val thread = HandlerThread("ringer").apply { start() }
     private val handler = Handler(thread.looper)
+
+    /** What kept this alarm from being as loud as it should be, for the record. */
+    @Volatile var trouble = ""
+        private set
+
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(ALARM_SOUND)
         .build()
@@ -43,6 +49,7 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
     private var startedAt = 0L
     private var level = 0f
     private var shortfallDb = 0f
+    private var lastTurn = 0L
     private var lastTry = 0L
 
     /** Starts an alarm. One that is already ringing hands over, and the sound carries on from its loudness. */
@@ -53,11 +60,12 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         this.fadeInSeconds = fadeInSeconds
         target = loudness
         ringing = true
-        shortfallDb = AlarmVolume.raise(context, this)
-        audio.requestAudioFocus(focus)
+        val alarms = Alarms.of(context)
+        turnUp()
+        alarms.aside("Asking others to be quiet") { audio.requestAudioFocus(focus) }
         open()
         climb.run()
-        if (vibrate) vibrator.vibrate(buzz(loudness), ALARM_VIBRATION) else vibrator.cancel()
+        alarms.aside("Vibrating") { if (vibrate) vibrator.vibrate(buzz(loudness), ALARM_VIBRATION) else vibrator.cancel() }
     }
 
     /** Makes this one alarm louder or quieter, for the volume keys. */
@@ -72,11 +80,12 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         ringing = false
         player?.release()
         player = null
-        vibrator.cancel()
-        audio.abandonAudioFocusRequest(focus)
-        AlarmVolume.restore(context, this)
         level = 0f
         onLevel(level)
+        val alarms = Alarms.of(context)
+        alarms.aside("Ending the vibration") { vibrator.cancel() }
+        alarms.aside("Letting others play again") { audio.abandonAudioFocusRequest(focus) }
+        alarms.aside("Putting the alarm volume back") { AlarmVolume.restore(context, this) }
     }
 
     fun release() {
@@ -89,6 +98,10 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             handler.removeCallbacks(this)
             level = Volume.fade(SystemClock.elapsedRealtime() - startedAt, fadeInSeconds, target, startAt)
             if (player == null && SystemClock.elapsedRealtime() - lastTry > 1000) open()
+            if (shortfallDb > 0 && SystemClock.elapsedRealtime() - lastTurn > 1000) {
+                turnUp()
+                note()
+            }
             val gain = Volume.gain(level, shortfallDb) * if (audio.mode in CALLS) DURING_CALL else 1f
             player?.setVolume(gain, gain)
             onLevel(level)
@@ -96,13 +109,28 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         }
     }
 
+    private fun turnUp() {
+        lastTurn = SystemClock.elapsedRealtime()
+        Alarms.of(context).aside("Turning up the alarm volume") { shortfallDb = AlarmVolume.raise(context, this) }
+    }
+
     private fun open() {
-        if (player != null && playing == sound) return
-        lastTry = SystemClock.elapsedRealtime()
-        player?.release()
-        playing = sound
-        // A sound from the phone may be damaged or gone. An alarm still has to make a noise.
-        player = load(sound) ?: load(Sounds.forLoudness(Sounds.AUTO, target))
+        if (player == null || playing != sound) {
+            lastTry = SystemClock.elapsedRealtime()
+            player?.release()
+            playing = sound
+            // A sound from the phone may be damaged or gone. An alarm still has to make a noise.
+            player = load(sound) ?: load(Sounds.forLoudness(Sounds.AUTO, target))
+        }
+        note()
+    }
+
+    private fun note() {
+        trouble = when {
+            player == null -> "Its sound could not be played"
+            shortfallDb > 0 -> "The phone kept the alarm volume down"
+            else -> ""
+        }
     }
 
     private fun load(name: String): MediaPlayer? {
@@ -126,17 +154,11 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             player.prepare()
             player.start()
             player
-        } catch (e: IOException) {
-            unplayable(player, name, e)
-        } catch (e: IllegalStateException) {
-            unplayable(player, name, e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not play $name", e)
+            player.release()
+            null
         }
-    }
-
-    private fun unplayable(player: MediaPlayer, name: String, reason: Exception): MediaPlayer? {
-        Log.e(TAG, "Could not play $name", reason)
-        player.release()
-        return null
     }
 
     private fun buzz(loudness: Int): VibrationEffect {

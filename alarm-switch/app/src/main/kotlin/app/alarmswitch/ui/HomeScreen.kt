@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,14 +71,18 @@ import app.alarmswitch.core.DayLook
 import app.alarmswitch.core.DayState
 import app.alarmswitch.core.Face
 import app.alarmswitch.core.Step
+import app.alarmswitch.core.Stretch
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.Why
 import app.alarmswitch.core.Wording
 import app.alarmswitch.core.face
 import app.alarmswitch.core.isOn
 import app.alarmswitch.core.keepOff
+import app.alarmswitch.core.lastMorning
 import app.alarmswitch.core.pauseUntil
 import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.toggleDay
+import app.alarmswitch.core.underWay
 import app.alarmswitch.core.week
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
@@ -89,14 +94,19 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 @Composable
-internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSettings: () -> Unit) {
+internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSettings: () -> Unit, onRecord: () -> Unit) {
     val now = rememberNow()
     val zone = ZoneId.systemDefault()
     val today = now.atZone(zone).toLocalDate()
     val words = LocalContext.current.wording()
     val face = remember(book, now) { book.face(now, zone, words) }
     val week = remember(book, now) { book.week(now, zone) }
+    val record by alarms.diary.events.collectAsStateWithLifecycle()
+    val morning = remember(record, today) { record.lastMorning(words, zone) }
     var choosingDate by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<(Alarms.() -> Unit)?>(null) }
+    // While a morning is under way, people are half asleep. What would silence the rest of it asks first.
+    val silence = { work: Alarms.() -> Unit -> if (face.begun) asking = work else alarms.later(work) }
 
     val scroll = rememberScrollState()
     var panelHeight by remember { mutableIntStateOf(Int.MAX_VALUE) }
@@ -107,15 +117,26 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSe
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             SwitchPanel(
                 face = face,
-                onSwitch = { on -> alarms.later { switch(on) } },
+                onSwitch = { on ->
+                    if (on) alarms.later { switch(true) } else silence { if (underWay() != null) finish(Where.APP) else switch(false) }
+                },
                 onKeepOff = { alarms.later { change { at, _ -> keepOff(at) } } },
                 onChooseDate = { choosingDate = true },
                 onSettings = onSettings,
                 modifier = Modifier.onSizeChanged { panelHeight = it.height },
             )
             Column(Modifier.padding(horizontal = 20.dp)) {
+                if (morning != null && morning.bad && morning.date >= today.minusDays(1)) {
+                    Column(Modifier.padding(top = 20.dp)) {
+                        val text = "${words.day(morning.date, today)}: ${morning.text}"
+                        Prompt(R.drawable.ic_warning, "Not every alarm rang", text, "See what happened", strong = true, onAction = onRecord)
+                    }
+                }
                 Setup(alarms)
-                Week(week, today, words) { date -> alarms.later { change { at, z -> toggleDay(date, at, z) } } }
+                Week(week, today, words) { day ->
+                    val toggle: Alarms.() -> Unit = { change { at, z -> toggleDay(day.date, at, z) } }
+                    if (day.date == today && day.state == DayState.RINGS) silence(toggle) else alarms.later(toggle)
+                }
                 PillButton(
                     "Switch off until a date", { choosingDate = true }, Modifier.fillMaxWidth().padding(top = 12.dp),
                     icon = R.drawable.ic_calendar,
@@ -125,18 +146,26 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSe
                     book.sets.forEach { set ->
                         SetCard(
                             set, set.isOn(now, zone), words, now,
-                            onSwitch = { on -> alarms.later { change { at, z -> setEnabled(set.id, on, at, z) } } },
+                            onSwitch = { on ->
+                                val turn: Alarms.() -> Unit = { change { at, z -> setEnabled(set.id, on, at, z) } }
+                                if (on) alarms.later(turn) else silence(turn)
+                            },
                             onClick = { onEdit(set.id) },
                         )
                     }
                     PillButton("Add more alarms", { onEdit(null) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_add)
                 }
+                if (morning != null) LastMorning(words.day(morning.date, today), morning.text, onRecord)
                 Spacer(Modifier.height(24.dp).navigationBarsPadding())
             }
         }
         if (pastPanel) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(shades.night.copy(alpha = 0.92f)))
         }
+    }
+    asking?.let { work ->
+        val rest = remember(book, now) { book.underWay(now, zone) }
+        if (rest == null) asking = null else AreYouUp(rest, words, onYes = { alarms.later(work) }, onClose = { asking = null })
     }
     if (choosingDate) {
         ChooseReturn(
@@ -197,7 +226,7 @@ private fun SwitchPanel(
                 }
                 Text(
                     when {
-                        face.on -> "First one in ${face.wait}"
+                        face.on -> "${if (face.begun) "Next" else "First"} one in ${face.wait}"
                         face.why == Why.SKIPPED -> "Off. ${face.back}"
                         else -> face.back
                     },
@@ -297,10 +326,10 @@ private fun Prompt(
 
 /** Seven windows, one per day. A lit one means someone is getting up. */
 @Composable
-private fun Week(days: List<DayLook>, today: LocalDate, words: Wording, onTap: (LocalDate) -> Unit) {
+private fun Week(days: List<DayLook>, today: LocalDate, words: Wording, onTap: (DayLook) -> Unit) {
     SectionTitle("Next 7 days")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        days.forEach { day -> DayWindow(day, day.date == today, words, Modifier.weight(1f)) { onTap(day.date) } }
+        days.forEach { day -> DayWindow(day, day.date == today, words, Modifier.weight(1f)) { onTap(day) } }
     }
     Text("Tap a day to switch it off or on.", Modifier.padding(top = 10.dp), color = shades.moonSoft, style = Type.small)
 }
@@ -371,6 +400,35 @@ private fun SetCard(set: AlarmSet, on: Boolean, words: Wording, now: Instant, on
             LampSwitch(on, onSwitch, set.name.ifBlank { times })
         }
     }
+}
+
+/** What became of the last alarms, in a sentence or two. */
+@Composable
+private fun LastMorning(day: String, text: String, onClick: () -> Unit) {
+    SectionTitle("What happened")
+    Card {
+        Row(
+            Modifier.clickable(onClickLabel = "Show everything", onClick = onClick).padding(start = 20.dp, top = 16.dp, end = 12.dp, bottom = 16.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(day, color = shades.moonSoft, style = Type.small)
+                Text(text, color = shades.moon, style = Type.body)
+            }
+            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(24.dp), tint = shades.moonSoft)
+        }
+    }
+}
+
+@Composable
+private fun AreYouUp(rest: Stretch, words: Wording, onYes: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Switch off ${words.others(rest)}?", style = Type.title.copy(fontSize = 24.sp)) },
+        text = { Text("This morning isn't over. ${words.times(rest)}", style = Type.body) },
+        confirmButton = { TextButton(onClose) { Text(if (rest.count == 1) "Keep it on" else "Keep them on", style = Type.button) } },
+        dismissButton = { TextButton({ onYes(); onClose() }) { Text("Yes, I'm up", style = Type.button) } },
+    )
 }
 
 /** Everything stays off up to the day picked here, and that day's alarms ring again. */

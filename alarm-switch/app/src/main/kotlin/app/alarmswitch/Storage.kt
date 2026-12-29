@@ -6,11 +6,19 @@ import android.util.Log
 import androidx.core.content.edit
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.BookJson
+import app.alarmswitch.core.Event
+import app.alarmswitch.core.Record
+import app.alarmswitch.core.Record.with
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal const val TAG = "AlarmSwitch"
 
@@ -20,33 +28,74 @@ internal const val TAG = "AlarmSwitch"
  */
 internal fun Context.earlyStorage(): Context = createDeviceProtectedStorageContext()
 
-/** Keeps the alarms in a file that is replaced in one step, so a crash cannot leave half of it. */
-internal class Store(context: Context) {
-    private val file = AtomicFile(File(context.earlyStorage().filesDir, "book.json"))
+/** A file that is replaced in one step, so a crash cannot leave half of it. */
+private class TextFile(context: Context, private val name: String) {
+    private val file = AtomicFile(File(context.earlyStorage().filesDir, name))
 
-    fun load(): Book {
-        val text = try {
-            file.readFully().decodeToString()
-        } catch (_: FileNotFoundException) {
-            return Book()
-        } catch (e: IOException) {
-            Log.e(TAG, "Could not read the alarms", e)
-            return Book()
-        }
-        return BookJson.read(text) ?: Book().also { Log.e(TAG, "The saved alarms are damaged") }
+    fun read(): String? = try {
+        file.readFully().decodeToString()
+    } catch (_: FileNotFoundException) {
+        null
+    } catch (e: IOException) {
+        Log.e(TAG, "Could not read $name", e)
+        null
     }
 
-    fun save(book: Book) {
+    fun write(text: String) {
         var out: FileOutputStream? = null
         try {
             out = file.startWrite()
-            out.write(BookJson.write(book).encodeToByteArray())
+            out.write(text.encodeToByteArray())
             file.finishWrite(out)
         } catch (e: IOException) {
-            Log.e(TAG, "Could not save the alarms", e)
+            Log.e(TAG, "Could not save $name", e)
             file.failWrite(out)
         }
     }
+}
+
+/** Keeps the alarms. */
+internal class Store(context: Context) {
+    private val file = TextFile(context, "book.json")
+
+    fun load(): Book {
+        val text = file.read() ?: return Book()
+        return BookJson.read(text) ?: Book().also { Log.e(TAG, "The saved alarms are damaged") }
+    }
+
+    fun save(book: Book) = file.write(BookJson.write(book))
+}
+
+/** Keeps what happened to them. [recall] is asked once, by the first version that keeps a record. */
+internal class Diary(context: Context, recall: () -> List<Event>) {
+    private val file = TextFile(context, "record.json")
+    private val state = MutableStateFlow(Record.read(file.read()) ?: begin(recall))
+
+    val events: StateFlow<List<Event>> = state.asStateFlow()
+
+    @Synchronized
+    fun add(event: Event) {
+        state.value = state.value.with(event).also(::keep)
+    }
+
+    private fun begin(recall: () -> List<Event>): List<Event> = try {
+        recall()
+    } catch (e: Exception) {
+        // The alarms do not depend on this, and have to work without it.
+        Log.e(TAG, "Could not find out what happened before", e)
+        emptyList()
+    }.also(::keep)
+
+    private fun keep(events: List<Event>) = file.write(Record.write(events))
+}
+
+/**
+ * Up to when it is known which alarms rang, and how the phone's clock stood then. If somebody has
+ * moved it since, alarms that seem to be missing were never due.
+ */
+internal data class Watch(val until: Instant, val startedAt: Instant, val starts: Int, val zone: ZoneId) {
+    fun sameClock(now: Watch) = zone == now.zone &&
+        (starts != now.starts || Duration.between(startedAt, now.startedAt).abs() < Duration.ofMinutes(1))
 }
 
 /** What the app has to remember besides the alarms themselves. */
@@ -62,6 +111,19 @@ internal class Memory(context: Context) {
     var plannedAt: Instant?
         get() = moment("plannedAt")
         set(value) = prefs.edit { putLong("plannedAt", value?.toEpochMilli() ?: 0) }
+
+    var watch: Watch?
+        get() = prefs.getString("watch", null)?.split(' ')?.let { (until, startedAt, starts, zone) ->
+            Watch(Instant.ofEpochMilli(until.toLong()), Instant.ofEpochMilli(startedAt.toLong()), starts.toInt(), ZoneId.of(zone))
+        }
+        set(value) = prefs.edit {
+            putString("watch", value?.run { "${until.toEpochMilli()} ${startedAt.toEpochMilli()} $starts ${zone.id}" })
+        }
+
+    /** Up to when it is known how the app itself has ended. */
+    var endingsSeen: Instant?
+        get() = moment("endingsSeen")
+        set(value) = prefs.edit { putLong("endingsSeen", value?.toEpochMilli() ?: 0) }
 
     /** The phone's own alarm volume, while an alarm has it turned up. */
     var ownVolume: Int?

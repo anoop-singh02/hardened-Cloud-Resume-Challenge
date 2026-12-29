@@ -16,7 +16,7 @@ val key = providers.gradleProperty("key").orNull
 
 // Where the app looks for newer versions of itself. Only tests point it somewhere else.
 val updates = providers.gradleProperty("updates").getOrElse(
-    "https://github.com/anoop-singh02/hardened-Cloud-Resume-Challenge/releases/download/alarm-switch/",
+    "https://raw.githubusercontent.com/anoop-singh02/hardened-Cloud-Resume-Challenge/main/alarm-switch/published/",
 )
 
 android {
@@ -55,7 +55,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "release.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
@@ -99,7 +99,7 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 }
 
-// The two files a release consists of. Phones read the small one to find out whether to fetch the other.
+// The two files a version consists of. Phones read the small one to find out whether to fetch the other.
 tasks.register<Copy>("publication") {
     dependsOn("assembleRelease")
     from(layout.buildDirectory.file("outputs/apk/release/app-release.apk")) { rename { "alarm-switch.apk" } }
