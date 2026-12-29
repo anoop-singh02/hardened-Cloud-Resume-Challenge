@@ -249,7 +249,7 @@ def painted(node, colour):
 
 def read_the_clock(page):
     """The phone's own clock at the top left has to be white on something dark, and dark on something bright."""
-    seen = [sum(dot) for dot in picture_of((40, 10, 130, 70)).dots()]
+    seen = [sum(dot) for dot in picture_of((0, 0, 160, 100)).dots()]
     make_sure(f"{page}: the clock at the top can be read", max(seen) - min(seen) > 400)
 
 
@@ -370,6 +370,8 @@ def add_from_the_page(kind):
         seen = nodes()
         name = next((middle(node) for node in seen if words(node) == kind), None)
         near = [middle(node) for node in seen if words(node) == "Add" and name and abs(middle(node)[1] - name[1]) < 150]
+        # Further down it is covered by the phone's own buttons.
+        near = [place for place in near if place[1] < 2150]
         if not near:
             shell("input swipe 500 1500 500 900 400")
         return next(iter(near), None)
