@@ -8,18 +8,29 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.provider.Settings
+import android.util.SizeF
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Occurrence
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.days
+import app.alarmswitch.core.face
+import app.alarmswitch.core.lines
 import app.alarmswitch.core.save
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.update.Updates
+import app.alarmswitch.widget.WidgetDrawing
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.TimeZone
+import kotlin.math.roundToInt
 import org.junit.rules.ExternalResource
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
@@ -36,7 +47,7 @@ val MORNING = AlarmSet(id = 0, start = 6 * 60, end = 8 * 60, every = 5, days = W
 fun june(day: Int, hour: Int, minute: Int = 0, second: Int = 0): Instant =
     LocalDateTime.of(2026, 6, day, hour, minute, second).atZone(NEW_YORK).toInstant()
 
-/** A phone with the app on it, whose clock stands still until a test moves it. */
+/** A phone with the app on it, on which no time passes until a test says so. */
 class Night(private val start: Instant) : ExternalResource() {
     lateinit var app: Application
         private set
@@ -44,15 +55,16 @@ class Night(private val start: Instant) : ExternalResource() {
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
     private var service: ServiceController<RingService>? = null
     private var starts = 0
+    private var running = Duration.ofHours(30)
 
     override fun before() {
         app = RuntimeEnvironment.getApplication()
         TimeZone.setDefault(TimeZone.getTimeZone(NEW_YORK))
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(5000, 0) }
-        at(start)
-        // The app keeps one copy of each for as long as it runs. Every test starts them afresh.
-        forget(Alarms::class.java)
-        forget(Updates::class.java)
+        Time.clock = Clock.fixed(start, NEW_YORK)
+        Time.running = { running }
+        forget(RingService::class.java, "stoppedAt", Instant.MIN)
+        startApp()
     }
 
     override fun after() {
@@ -60,11 +72,17 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.clock = Clock.systemUTC()
     }
 
-    private fun forget(kept: Class<*>) = kept.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+    /** The app keeps one copy of each for as long as it runs. This is a fresh start, as every test gets. */
+    fun startApp() = listOf(Alarms::class.java, Updates::class.java).forEach { forget(it, "instance", null) }
+
+    private fun forget(where: Class<*>, what: String, value: Any?) =
+        where.getDeclaredField(what).apply { isAccessible = true }.set(null, value)
 
     val alarms: Alarms get() = Alarms.of(app)
 
+    /** Lets time pass until [time]. */
     fun at(time: Instant) {
+        running += Duration.between(Time.now(), time)
         Time.clock = Clock.fixed(time, NEW_YORK)
     }
 
@@ -90,7 +108,7 @@ class Night(private val start: Instant) : ExternalResource() {
     /** Sets the phone's clock. Android then lets every alarm go off that it was moved past. */
     @Suppress("DEPRECATION")
     fun setClock(time: Instant) {
-        at(time)
+        Time.clock = Clock.fixed(time, NEW_YORK)
         val passed = clock.scheduledAlarms
             .filter { it.alarmClockInfo != null && it.triggerAtMs <= time.toEpochMilli() }.sortedBy { it.triggerAtMs }
         clock.scheduledAlarms.removeAll(passed.toSet())
@@ -106,6 +124,7 @@ class Night(private val start: Instant) : ExternalResource() {
     /** Lets everything that is waiting for its turn happen, and says which alarm is going off afterwards. */
     fun settle(): Occurrence? {
         shadowOf(Looper.getMainLooper()).idle()
+        endService()
         while (true) {
             val intent = shadowOf(app).nextStartedService ?: break
             val running = service ?: Robolectric.buildService(RingService::class.java).create().also { service = it }
@@ -114,18 +133,46 @@ class Night(private val start: Instant) : ExternalResource() {
             running.get().onStartCommand(intent, 0, ++starts)
         }
         shadowOf(Looper.getMainLooper()).idle()
-        if (service != null && shadowOf(service!!.get()).isStoppedBySelf) {
-            service!!.destroy()
-            service = null
-        }
+        endService()
         return RingService.ringing.value
     }
 
-    /** A tap on the widget or on a notification. */
-    fun tap(action: String, fill: Intent.() -> Unit = {}) {
-        TapReceiver().onReceive(app, Intent(app, TapReceiver::class.java).setAction(action).apply(fill))
+    /** Android takes a service down soon after it has asked for that itself. */
+    private fun endService() {
+        if (service?.let { shadowOf(it.get()).isStoppedBySelf } != true) return
+        service!!.destroy()
+        service = null
+    }
+
+    /** The phone starts again and is up at [time]. Android has forgotten every alarm by then. */
+    fun restart(time: Instant) {
+        at(time)
+        running = Duration.ofSeconds(20)
+        val starts = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, starts + 1)
+        clock.scheduledAlarms.clear()
+        startApp()
+        event(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+    }
+
+    /** A tap on something the app drew outside its own screens. */
+    fun tap(action: String, where: Where = Where.WIDGET) {
+        tap(app, action, where).send()
         settle()
     }
+
+    /** A tap on a button of a notification. Returns the screen that it opens, if it opens one. */
+    fun press(button: String): Intent? {
+        val action = notifications.activeNotifications.flatMap { it.notification.actions.orEmpty().toList() }.first { it.title == button }
+        action.actionIntent.send()
+        settle()
+        return shadowOf(app).nextStartedActivity
+    }
+
+    /** What the app has written down for the day of [time], line by line. */
+    fun record(time: Instant = Time.now()): List<String> = alarms.diary.events.value.days(NEW_YORK)
+        .firstOrNull { it.date == time.atZone(NEW_YORK).toLocalDate() }?.lines(app.wording()).orEmpty()
+        .map { "${it.time}  ${it.text}" }
 
     /** Something Android tells every app that wants to know. */
     fun event(action: String) {
@@ -138,4 +185,17 @@ class Night(private val start: Instant) : ExternalResource() {
         .map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
 
     fun clearNotices() = notifications.cancelAll()
+
+    /** The widget as a home screen shows it at [now]. */
+    fun widget(size: SizeF, now: Instant = Time.now(), ringing: String? = null): FrameLayout {
+        val face = alarms.book.value.face(now, NEW_YORK, app.wording())
+        val views = WidgetDrawing(app, face, alarms.palette(), ringing).draw(size)
+        val density = app.resources.displayMetrics.density
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val frame = FrameLayout(screen)
+        frame.addView(views.apply(screen, frame))
+        screen.setContentView(frame, FrameLayout.LayoutParams((size.width * density).roundToInt(), (size.height * density).roundToInt()))
+        shadowOf(Looper.getMainLooper()).idle()
+        return frame
+    }
 }

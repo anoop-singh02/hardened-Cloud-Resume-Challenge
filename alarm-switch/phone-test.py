@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Uses the app on a real Android the way its owner does.
 
-It sets the alarms, flips the switch on the home screen, restarts the locked phone, lets the
-six o'clock alarm ring over the lock screen, sleeps through the next one, lets the app update
-itself and wakes up to the new version the morning after.
+    phone-test.py PART THIS NEXT
 
-    phone-test.py THIS NEXT
+PART says what to try. Each can have an emulator of its own, which saves time.
+
+    day      Sets the alarms, flips the switch on the home screen, restarts the locked phone, lets
+             the six o'clock alarm ring over the lock screen, sleeps through the next one, lets the
+             app update itself and wakes up to the new version the morning after.
+    touches  Does what half-asleep fingers do after Stop, and makes sure that the rest still rings.
+    sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
+             else the clock is moved, and a phone that sleeps may behave in another way.
 
 THIS and NEXT are folders made by "gradlew :app:publication -Pupdates=http://10.0.2.2:8123/", the
 second from a higher version. One emulator has to be running. Screenshots go to phone-test/.
@@ -26,6 +31,8 @@ import time
 import xml.etree.ElementTree as ElementTree
 
 APP = "app.alarmswitch"
+ID = f"{APP}:id/"
+TILE = f"{APP}/.SwitchTile"
 PIN = "1234"
 # What covers most of the widget while the alarms are on, and while they are off.
 LIT, DARK = "a2f0d9", "11252a"
@@ -112,20 +119,48 @@ def find(pattern):
 
 
 def tap(pattern, scroll=False, hold=0):
-    """Taps what says [pattern], or keeps a finger on it for [hold] milliseconds."""
+    """Taps what says [pattern], or keeps a finger on it for [hold] milliseconds. Returns where that was."""
     def look():
         node = find(pattern)
         if node is None and scroll:
             shell("input swipe 200 900 200 500 400")
         return node
 
-    left, top, right, bottom = edges(until(f"'{pattern}' on the screen", look))
-    x, y = (left + right) // 2, (top + bottom) // 2
-    shell(f"input swipe {x} {y} {x} {y} {hold}" if hold else f"input tap {x} {y}")
+    place = middle(until(f"'{pattern}' on the screen", look))
+    touch(place, hold)
+    return place
+
+
+def touch(place, hold=0, to=None):
+    x, y = place
+    end_x, end_y = to or place
+    shell(f"input swipe {x} {y} {end_x} {end_y} {hold}" if hold else f"input tap {x} {y}")
 
 
 def edges(node):
     return map(int, re.findall(r"\d+", node.get("bounds")))
+
+
+def middle(node):
+    left, top, right, bottom = edges(node)
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def go_home():
+    """Opens the home screen at the page with the widget."""
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    time.sleep(2)
+
+    def look():
+        if any(ID in node.get("resource-id", "") for node in nodes()):
+            return True
+        shell("input swipe 950 1500 150 1500 250")
+
+    until("the widget on the home screen", look, 40, 2)
+
+
+def on_the_widget(name):
+    return next((node for node in nodes() if node.get("resource-id") == ID + name), None)
 
 
 def colours(node):
@@ -243,11 +278,24 @@ def set_the_alarms(apk):
     return monday
 
 
-def flip_the_widget(monday):
+def add_the_widget():
     tap("Add widget", scroll=True)
     tap("Add to home screen|Add automatically|Add")
     shell("input keyevent KEYCODE_HOME")
     until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
+
+
+def add_the_tile():
+    shell(f"cmd statusbar add-tile {TILE}")
+    until("the tile in Quick Settings", lambda: APP in shell("settings get secure sysui_qs_tiles"))
+
+
+def tap_the_tile():
+    shell(f"cmd statusbar click-tile {TILE}")
+
+
+def flip_the_widget(monday):
+    add_the_widget()
     shot("3-widget-on")
     make_sure("the widget is lit", painted(find("Alarm switch"), LIT))
     tap("Alarms for tomorrow")
@@ -260,15 +308,13 @@ def flip_the_widget(monday):
 
 
 def flip_the_tile(monday):
-    tile = f"{APP}/.SwitchTile"
-    shell(f"cmd statusbar add-tile {tile}")
-    until("the tile in Quick Settings", lambda: APP in shell("settings get secure sysui_qs_tiles"))
+    add_the_tile()
     shell("cmd statusbar expand-settings")
     time.sleep(4)
-    shell(f"cmd statusbar click-tile {tile}")
+    tap_the_tile()
     first_ring(monday + DAY, "the tile in Quick Settings switches Monday off")
     shot("5-tile-off")
-    shell(f"cmd statusbar click-tile {tile}")
+    tap_the_tile()
     first_ring(monday, "and back on")
     shell("cmd statusbar collapse")
 
@@ -370,20 +416,182 @@ def wake_up_to_the_new_version(monday):
     travel(1, 5, 59, 40)
     until("Tuesday's first alarm", lambda: "RingActivity" in on_top() and sounding(), 60)
     say("the morning after, the new version rings")
-    tap("I'm up", hold=1500)
+    tap("I'm up")
     until("silence", lambda: not sounding())
-    first_ring(monday + 2 * DAY, "\"I'm up\" ends that morning, and Wednesday is next")
-    shot("10-up")
+    shot("10-question")
+    first_ring(monday + DAY + 300, "\"I'm up\" only asks, over the lock screen")
+    tap("Yes, I'm up", hold=1500)
+    first_ring(monday + 2 * DAY, "a long yes ends that morning, and Wednesday is next")
+    shot("11-up")
+
+
+# What half-asleep fingers do
+
+
+def wake_up(weekday, hour, minute, asleep=True):
+    """Lets the alarm of that moment ring, on a sleeping phone or while the home screen is open."""
+    if asleep:
+        shell("input keyevent KEYCODE_SLEEP")
+    else:
+        go_home()
+    travel(weekday, hour, minute - 1, 50) if minute else travel(weekday, hour - 1, 59, 50)
+    until(f"the alarm at {hour}:{minute:02}", sounding, 60)
+    if asleep:
+        until("the alarm screen", lambda: "RingActivity" in on_top(), 30)
+        time.sleep(1)
+
+
+def touch_the_alarm_screen(monday):
+    wake_up(0, 6, 0)
+    stop = find("Stop")
+    left, top, right, bottom = edges(stop)
+    touch(middle(stop))
+    for share in (0.25, 0.5, 0.75):
+        touch(((left + right) // 2, int(top + (bottom - top) * share)), hold=1300)
+    shot("1-stopped")
+    make_sure("it is stopped", not sounding())
+    first_ring(monday + 300, "a thumb that stays where Stop was leaves 6:05 on")
+
+    wake_up(0, 6, 5)
+    stop = middle(find("Stop"))
+    up = tap("I'm up")
+    until("the question", lambda: find("Switch off the other 23\\?"))
+    shot("2-question")
+    touch(up, hold=1300)
+    until("the question again", lambda: find("Switch off the other 23\\?"))
+    touch(stop)
+    until("the answer", lambda: find("They stay on"))
+    first_ring(monday + 600, "touching the same two places again answers \"I'm up\" with no")
+
+    wake_up(0, 6, 10)
+    tap("I'm up")
+    until("the question", lambda: find("Switch off the other 22\\?"))
+    until("it to go away", lambda: "RingActivity" not in on_top(), 45)
+    first_ring(monday + 900, "without an answer they stay on")
+
+    wake_up(0, 6, 15)
+    tap("I'm up")
+    tap("Yes, I'm up")
+    time.sleep(2)
+    first_ring(monday + 1200, "a short yes is not enough")
+    tap("Yes, I'm up", hold=1500)
+    first_ring(monday + DAY, "a long one switches off the rest of Monday, and Tuesday is next")
+    shot("3-answered")
+
+
+def touch_the_widget(tuesday):
+    wake_up(1, 6, 0, asleep=False)
+    # On a phone in use, a ringing alarm is a notification that lies over the top of the home screen.
+    touch((540, 260), hold=120, to=(540, 10))
+    time.sleep(2)
+    pill = middle(until("Stop on the widget", lambda: on_the_widget("pill")))
+    shot("4-widget-ringing")
+    touch(pill)
+    touch(pill)
+    until("silence", lambda: not sounding())
+    first_ring(tuesday + 300, "tapping Stop on the widget twice leaves 6:05 on")
+    time.sleep(3)
+    shot("5-widget-tapped-twice")
+
+    go_home()
+    make_sure("it says I'm up from then on", words(until("the button", lambda: on_the_widget("pill"))) == "I'm up")
+    touch(middle(on_the_widget("pill")))
+    tap("Keep them on")
+    first_ring(tuesday + 300, "\"I'm up\" on the widget only asks")
+
+
+def swipe_across_the_switch(first):
+    for what, x, y, milliseconds in (("a quick swipe", -600, 0, 150), ("a slow one", -300, 0, 800), ("one up", -100, -500, 150)):
+        go_home()
+        left, top, right, bottom = edges(until("the switch", lambda: on_the_widget("toggle")))
+        knob = right - (right - left) // 4, (top + bottom) // 2
+        touch(knob, hold=milliseconds, to=(knob[0] + x, max(5, knob[1] + y)))
+        time.sleep(3)
+        first_ring(first, f"{what} that starts on the switch does not flip it")
+
+
+def restart_the_home_screen(first):
+    """It has last seen the switch off. Then the alarms are switched on while something else is open."""
+    launcher = re.search(r"\{\S+ \S+ ([\w.]+)/", on_top()).group(1)
+    for why, how in (
+        ("the phone turns dark", "cmd uimode night yes"),
+        ("it turns light", "cmd uimode night no"),
+        ("Android needed the memory", f"kill -9 $(pidof {launcher})"),
+    ):
+        go_home()
+        tap("Alarms for tomorrow")
+        until("the switch to be off", lambda: rings()[:1] == [first + DAY])
+        until("the widget to say so", lambda: find("Off tomorrow"))
+        shell(f"am start -W -n {APP}/.ui.MainActivity")
+        time.sleep(2)
+        tap_the_tile()
+        until("the switch to be on", lambda: rings()[:1] == [first])
+        shell(how)
+        time.sleep(3)
+        go_home()
+        time.sleep(4)
+        first_ring(first, f"a home screen that starts again because {why} does not flip the switch")
+
+
+def touch_the_tile(wednesday):
+    wake_up(2, 6, 0, asleep=False)
+    shell("cmd statusbar expand-settings")
+    time.sleep(4)
+    tap_the_tile()
+    tap_the_tile()
+    until("silence", lambda: not sounding())
+    time.sleep(3)
+    first_ring(wednesday + 300, "tapping the tile twice leaves 6:05 on")
+    tap_the_tile()
+    until("the question", lambda: find("Switch off the other 24\\?"))
+    first_ring(wednesday + 300, "a tap on it later only asks")
+    tap("Keep them on")
+
+
+def read_the_record(*expected):
+    shell(f"am start -W -n {APP}/.ui.MainActivity")
+    until("the main screen", lambda: find("Next 7 days"))
+    for _ in range(4):
+        shell("input swipe 200 1800 200 400 300")
+    shot("8-main-screen-below")
+    until("the record on the main screen", lambda: find("What happened"))
+    tap(".* alarms? rang.*")
+    until("the whole record", lambda: find("Share"))
+    shot("9-record")
+    seen = [words(node) for node in nodes()]
+    for line in expected:
+        make_sure(f"the record says: {line}", any(re.fullmatch(line, text) for text in seen))
+        say(f"the record says: {line}")
+
+
+# Five real minutes
+
+
+def sleep_until_the_next_one(monday):
+    wake_up(0, 6, 0)
+    tap("Stop")
+    until("silence", lambda: not sounding())
+    shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle")
+    print("    It sleeps:", shell("dumpsys deviceidle get deep"), shell("dumpsys power | grep mWakefulness="), flush=True)
+    # Asking the phone for anything meanwhile could keep it awake.
+    time.sleep(max(0, monday + 298 - now()))
+    until("the alarm at 6:05, by itself", sounding, 20)
+    late = now() - monday - 300
+    make_sure(f"it is on time, and not {late} s late", late < 10)
+    until("the alarm screen", lambda: "RingActivity" in on_top())
+    make_sure(f"Android lets the sound through: {silenced()}", not silenced())
+    say(f"after five real minutes on a sleeping phone, 6:05 rings, {late} s after its time")
+    shot("1-five-minutes-later")
+    tap("Stop")
+    first_ring(monday + 600, "and 6:10 is next")
+    shell("dumpsys battery reset; dumpsys deviceidle unforce")
 
 
 def no_crashes():
     make_sure("the app never crashes", f"Process: {APP}" not in shell("logcat -d -b crash"))
 
 
-def main():
-    this, newer = map(pathlib.Path, sys.argv[1:3])
-    prepare()
-    monday = set_the_alarms(this / "alarm-switch.apk")
+def day(monday, newer):
     flip_the_widget(monday)
     flip_the_tile(monday)
     # Restarting the phone empties its log.
@@ -392,6 +600,32 @@ def main():
     sleep_through_one(monday)
     update_itself(newer, monday)
     wake_up_to_the_new_version(monday)
+
+
+def touches(monday, _):
+    add_the_widget()
+    add_the_tile()
+    swipe_across_the_switch(monday)
+    restart_the_home_screen(monday)
+    touch_the_alarm_screen(monday)
+    touch_the_widget(monday + DAY)
+    touch_the_tile(monday + 2 * DAY)
+    read_the_record(
+        "Rang for .*, stopped in Quick Settings\\.",
+        "Rang for .*, stopped on the widget\\.",
+    )
+
+
+def sleep(monday, _):
+    sleep_until_the_next_one(monday)
+    read_the_record("Rang for .*, stopped on the alarm screen\\.")
+
+
+def main():
+    part, this, newer = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+    prepare()
+    monday = set_the_alarms(this / "alarm-switch.apk")
+    {"day": day, "touches": touches, "sleep": sleep}[part](monday, newer)
     no_crashes()
     say("nothing crashed")
 

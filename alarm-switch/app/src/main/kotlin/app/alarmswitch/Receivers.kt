@@ -1,9 +1,11 @@
 package app.alarmswitch
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.widget.RemoteViews
+import app.alarmswitch.core.Event
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.ring.RingService
 import java.time.Instant
@@ -22,6 +24,9 @@ class ClockReceiver : BroadcastReceiver() {
             Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED -> alarms.catchUp()
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 alarms.sync()
+                alarms.diary.add(
+                    Event(Time.now().toEpochMilli(), Event.What.UPDATED, note = "This is version ${BuildConfig.VERSION_NAME}"),
+                )
                 Notices.updated(context)
             }
             else -> alarms.sync()
@@ -42,25 +47,31 @@ class ClockReceiver : BroadcastReceiver() {
 class TapReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val alarms = Alarms.of(context)
+        // A notification from before an update does not say where it was tapped. It still has to work.
+        val where = intent.identifier?.let(Where::valueOf)
         when (intent.action) {
-            // The switch says which way it was flipped. Tapping a stale widget twice does no harm.
-            SWITCH -> alarms.switch(intent.getBooleanExtra(RemoteViews.EXTRA_CHECKED, true))
-            SWITCH_OFF -> alarms.switch(false)
-            SWITCH_ON -> alarms.switch(true)
-            KEEP_OFF -> alarms.change { now, _ -> keepOff(now) }
-            STOP -> RingService.stop()
-            FINISH -> alarms.finish()
+            // Each says which way to go, so that tapping a widget twice before it is redrawn does no harm.
+            SWITCH_OFF -> alarms.switch(false, where)
+            SWITCH_ON -> alarms.switch(true, where)
+            KEEP_OFF -> alarms.change(where) { now, _ -> keepOff(now) }
+            STOP -> RingService.stop(where)
         }
         if (intent.action == SWITCH_ON || intent.action == LEAVE_OFF) Notices.clearEvening(context)
     }
 
     companion object {
-        const val SWITCH = "app.alarmswitch.SWITCH"
         const val SWITCH_ON = "app.alarmswitch.SWITCH_ON"
         const val SWITCH_OFF = "app.alarmswitch.SWITCH_OFF"
         const val KEEP_OFF = "app.alarmswitch.KEEP_OFF"
         const val LEAVE_OFF = "app.alarmswitch.LEAVE_OFF"
         const val STOP = "app.alarmswitch.STOP"
-        const val FINISH = "app.alarmswitch.FINISH"
     }
 }
+
+/** A tap that reaches [TapReceiver] at once, and where it was made. */
+internal fun tap(context: Context, action: String, where: Where): PendingIntent = PendingIntent.getBroadcast(
+    context, 0,
+    Intent(context, TapReceiver::class.java).setAction(action).setIdentifier(where.name)
+        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+    PendingIntent.FLAG_IMMUTABLE,
+)

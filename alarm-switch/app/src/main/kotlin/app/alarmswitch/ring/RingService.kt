@@ -11,7 +11,9 @@ import android.os.PowerManager
 import app.alarmswitch.Alarms
 import app.alarmswitch.Notices
 import app.alarmswitch.Time
+import app.alarmswitch.core.Event
 import app.alarmswitch.core.Occurrence
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.restAfter
 import java.time.Duration
 import java.time.Instant
@@ -24,7 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class RingService : Service() {
     private lateinit var ringer: Ringer
     private var startId = 0
-    private val giveUp = Runnable { end(answered = false) }
+    private val giveUp = Runnable { end(Event.What.UNANSWERED) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,15 +63,18 @@ class RingService : Service() {
         Alarms.of(this).redraw()
     }
 
-    private fun end(answered: Boolean) {
+    private fun end(how: Event.What, where: Where? = null) {
         val alarm = now.value ?: return
+        val at = Time.now()
+        if (how == Event.What.STOPPED) stoppedAt = at
         now.value = null
         main.removeCallbacks(giveUp)
         ringer.stop()
 
         val alarms = Alarms.of(this)
-        val rest = alarms.book.value.restAfter(alarm, ZoneId.systemDefault())?.after(Time.now())
-        if (rest != null) Notices.between(this, rest) else if (!answered) Notices.unanswered(this, alarm)
+        alarms.diary.add(Event.of(at, how, listOf(alarm), where, ringer.trouble))
+        val rest = alarms.book.value.restAfter(alarm, ZoneId.systemDefault())?.after(at)
+        if (rest != null) Notices.between(this, rest) else if (how == Event.What.UNANSWERED) Notices.unanswered(this, alarm)
         alarms.redraw()
         leave()
     }
@@ -94,12 +99,14 @@ class RingService : Service() {
         private const val AT = "at"
         private const val EVEN_ID = 100
         private const val ODD_ID = 101
+        private const val SECOND_THOUGHT = 3L
 
         private val main = Handler(Looper.getMainLooper())
         private val now = MutableStateFlow<Occurrence?>(null)
         private val loudness = MutableStateFlow(0f)
         private var running: RingService? = null
         private var awake: PowerManager.WakeLock? = null
+        private var stoppedAt = Instant.MIN
 
         /** The alarm going off at this moment. */
         val ringing: StateFlow<Occurrence?> = now.asStateFlow()
@@ -119,9 +126,13 @@ class RingService : Service() {
             )
         }
 
+        /** Whether one was stopped so recently that another tap is probably still meant for it. */
+        val justStopped: Boolean get() = Time.now() in stoppedAt..stoppedAt.plusSeconds(SECOND_THOUGHT)
+
         /** Stops the alarm that is ringing, if any. The ones after it still ring. */
-        fun stop() {
-            main.post { running?.end(answered = true) }
+        fun stop(where: Where?) {
+            val stop = Runnable { running?.end(Event.What.STOPPED, where) }
+            if (main.looper.isCurrentThread) stop.run() else main.post(stop)
         }
 
         fun nudge(by: Int) {

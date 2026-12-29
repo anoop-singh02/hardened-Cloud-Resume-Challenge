@@ -28,6 +28,11 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val thread = HandlerThread("ringer").apply { start() }
     private val handler = Handler(thread.looper)
+
+    /** What kept this alarm from being as loud as it should be, for the record. */
+    @Volatile var trouble = ""
+        private set
+
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(ALARM_SOUND)
         .build()
@@ -97,12 +102,18 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
     }
 
     private fun open() {
-        if (player != null && playing == sound) return
-        lastTry = SystemClock.elapsedRealtime()
-        player?.release()
-        playing = sound
-        // A sound from the phone may be damaged or gone. An alarm still has to make a noise.
-        player = load(sound) ?: load(Sounds.forLoudness(Sounds.AUTO, target))
+        if (player == null || playing != sound) {
+            lastTry = SystemClock.elapsedRealtime()
+            player?.release()
+            playing = sound
+            // A sound from the phone may be damaged or gone. An alarm still has to make a noise.
+            player = load(sound) ?: load(Sounds.forLoudness(Sounds.AUTO, target))
+        }
+        trouble = when {
+            player == null -> "Its sound could not be played"
+            shortfallDb > 0 -> "The phone kept the alarm volume down"
+            else -> ""
+        }
     }
 
     private fun load(name: String): MediaPlayer? {

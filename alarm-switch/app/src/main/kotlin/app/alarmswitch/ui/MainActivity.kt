@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,10 +47,13 @@ class MainActivity : ComponentActivity() {
             val wallpaper by alarms.wallpaper.collectAsStateWithLifecycle()
             val colour = book.settings.colour
             val shades = remember(colour, wallpaper) { Shades(Palette.of(colour, wallpaper)) }
+            var alarmPage by remember { mutableStateOf(false) }
+            LaunchedEffect(ringing) { if (ringing != null) alarmPage = true }
             SwitchTheme(shades) {
                 Box(Modifier.fillMaxSize().background(shades.night)) {
-                    // Whatever the app was opened for, a ringing alarm comes first.
-                    if (ringing != null) RingScreen(onClose = {}) else Pages(alarms, book)
+                    // Whatever the app was opened for, a ringing alarm comes first. Its page stays a
+                    // while after Stop, or a second tap would land on whatever is underneath.
+                    if (ringing != null || alarmPage) RingScreen(onClose = { alarmPage = false }) else Pages(alarms, book)
                 }
             }
         }
@@ -71,6 +75,7 @@ private data class Page(val name: String, val id: Int? = null) {
         const val HOME = "home"
         const val EDIT = "edit"
         const val SETTINGS = "settings"
+        const val RECORD = "record"
 
         fun parse(text: String) = Page(text.substringBefore(':'), text.substringAfter(':', "").toIntOrNull())
     }
@@ -124,10 +129,12 @@ private fun Pages(alarms: Alarms, book: Book) {
                 )
             }
             Page.SETTINGS -> SettingsScreen(alarms, book, onClose = home)
+            Page.RECORD -> RecordScreen(alarms, onClose = home)
             else -> HomeScreen(
                 alarms, book,
                 onEdit = { go(Page(Page.EDIT, it)) },
                 onSettings = { go(Page(Page.SETTINGS)) },
+                onRecord = { go(Page(Page.RECORD)) },
             )
         }
     }

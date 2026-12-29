@@ -20,6 +20,7 @@ class Wording(
 ) {
     private val date = DateTimeFormatter.ofPattern(datePattern, Locale.ENGLISH)
     private val digits = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm", Locale.ENGLISH)
+    private val seconds = DateTimeFormatter.ofPattern(if (use24h) "HH:mm:ss" else "h:mm:ss a", Locale.ENGLISH)
 
     /** "6:00" or "06:00". */
     fun digits(minute: Int): String = digits.format(LocalTime.of(minute / 60 % 24, minute % 60))
@@ -36,6 +37,9 @@ class Wording(
 
     fun clock(at: Instant): String = clock(minuteOf(at))
 
+    /** "6:00:43 AM", because in the record a few seconds can explain everything. */
+    fun second(at: Instant): String = seconds.format(at.atZone(zone))
+
     /** "6:00 to 8:00 AM", "11:30 PM to 12:30 AM", or one time when both are the same. */
     fun range(from: Int, to: Int): String = when {
         from == to -> clock(from)
@@ -45,8 +49,9 @@ class Wording(
 
     fun range(from: Instant, to: Instant): String = range(minuteOf(from), minuteOf(to))
 
-    /** "Today", "Tomorrow", "Monday", or "Mon, Jan 5" from a week away. */
+    /** "Yesterday", "Today", "Tomorrow", "Monday", or "Mon, Jan 5" if it is further away. */
     fun day(on: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, on)) {
+        -1L -> "Yesterday"
         0L -> "Today"
         1L -> "Tomorrow"
         in 2L..6L -> on.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
@@ -79,9 +84,22 @@ class Wording(
         }
     }
 
+    /** "43 s", "2 min 5 s", "10 min". */
+    fun length(time: Duration): String {
+        val seconds = time.seconds.coerceAtLeast(1)
+        return listOf(seconds / 60 to "min", seconds % 60 to "s").filter { it.first > 0 }.joinToString(" ") { "${it.first} ${it.second}" }
+    }
+
     fun alarms(count: Int): String = plural(count.toLong(), "alarm")
 
     private fun plural(count: Long, thing: String) = if (count == 1L) "1 $thing" else "$count ${thing}s"
+
+    /** "the other 24", or "the last one". */
+    fun others(rest: Stretch): String = if (rest.count == 1) "the last one" else "the other ${rest.count}"
+
+    /** "They ring from 6:05 to 8:00 AM." */
+    fun times(rest: Stretch): String =
+        (if (rest.count == 1) "It rings at " else "They ring from ") + "${range(rest.first.at, rest.last.at)}."
 
     fun gap(minutes: Int): String = if (minutes == 1) "every minute" else "every $minutes min"
 
@@ -130,6 +148,8 @@ data class Face(
     /** When off: what happens next, such as "Back on Friday at 6:00 AM" */
     val back: String,
     val steps: List<Step>,
+    /** Whether one of these alarms has gone off already and the rest are still to come. */
+    val begun: Boolean = false,
 ) {
     val on: Boolean get() = why == Why.ON
 
@@ -196,5 +216,6 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
                 },
             )
         },
+        begun = underWay(look, now) != null,
     )
 }

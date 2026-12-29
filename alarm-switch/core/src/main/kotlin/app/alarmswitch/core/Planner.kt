@@ -154,6 +154,15 @@ fun Book.look(now: Instant, zone: ZoneId): Look {
     return Look(why, stretch, left, backOn = ringing(now, zone).firstOrNull())
 }
 
+/**
+ * What is still to come of a morning that has begun, which means that an alarm of it has gone off.
+ * People are half asleep then, so nothing may switch it off without asking.
+ */
+fun Book.underWay(now: Instant, zone: ZoneId): Stretch? = underWay(look(now, zone), now)
+
+internal fun Book.underWay(look: Look, now: Instant): Stretch? =
+    look.left.takeIf { look.on && look.stretch!!.alarms.any { it.at <= now && !isOff(it) } }
+
 enum class DayState {
     RINGS,
     /** Alarms are set for this day but switched off. */

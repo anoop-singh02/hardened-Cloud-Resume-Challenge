@@ -3,22 +3,32 @@ package app.alarmswitch
 import android.app.WallpaperManager
 import android.content.Context
 import android.os.UserManager
+import android.provider.Settings
 import android.text.format.DateFormat
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.EARLY
+import app.alarmswitch.core.Event
 import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Palette
+import app.alarmswitch.core.Stretch
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.certainUntil
+import app.alarmswitch.core.difference
 import app.alarmswitch.core.due
 import app.alarmswitch.core.finish
 import app.alarmswitch.core.look
 import app.alarmswitch.core.missed
 import app.alarmswitch.core.osPlan
+import app.alarmswitch.core.recall
+import app.alarmswitch.core.silent
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.core.switchOn
 import app.alarmswitch.core.tidied
+import app.alarmswitch.core.underWay
 import app.alarmswitch.ring.PhoneSounds
 import app.alarmswitch.ring.RingService
+import app.alarmswitch.ui.problems
 import app.alarmswitch.widget.SwitchWidget
 import java.time.Instant
 import java.time.ZoneId
@@ -44,6 +54,9 @@ class Alarms private constructor(private val app: Context) {
     private val state = MutableStateFlow(store.load())
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
+    /** What happened to the alarms over the last weeks. */
+    internal val diary = Diary(app) { state.value.recall(memory.lastRang, Time.now(), ZoneId.systemDefault()) }
+
     val book: StateFlow<Book> = state.asStateFlow()
 
     private val wallpaperState = MutableStateFlow(memory.wallpaper)
@@ -51,14 +64,21 @@ class Alarms private constructor(private val app: Context) {
     /** The wallpaper's main colours, as they were last seen. */
     val wallpaper: StateFlow<List<Int>> = wallpaperState.asStateFlow()
 
+    /** [where] somebody asked for this, for the record. */
     @Synchronized
-    fun change(edit: Book.(now: Instant, zone: ZoneId) -> Book) {
+    fun change(where: Where? = Where.APP, edit: Book.(now: Instant, zone: ZoneId) -> Book) {
         val now = Time.now()
         val zone = ZoneId.systemDefault()
+        noteSilence(now, zone)
         val before = state.value
         val after = before.edit(now, zone).tidied(now, zone)
         state.value = after
-        if (after != before) store.save(after)
+        if (after != before) {
+            store.save(after)
+            before.difference(after, now, zone, where)?.let(diary::add)
+            // What the new alarms would have rung before this moment is not missing.
+            memory.watch = memory.watch?.copy(until = now)
+        }
         // The clock was set back. What rang after this moment is still to come, and has to ring then.
         if (memory.lastRang?.isAfter(now.plus(EARLY)) == true) memory.lastRang = null
         scheduler.apply(after.osPlan(now, zone, memory.lastRang))
@@ -75,13 +95,22 @@ class Alarms private constructor(private val app: Context) {
     }
 
     /** Hands everything to Android again. */
-    fun sync() = change { _, _ -> this }
+    fun sync() = change(null) { _, _ -> this }
 
-    /** The big switch. While an alarm is ringing, off means this morning, never tomorrow. */
-    fun switch(on: Boolean) {
-        if (!on && RingService.ringing.value != null) return finish()
-        change { now, zone -> if (on) switchOn(now, zone) else switchOff(now, zone) }
+    /**
+     * The big switch. From the first alarm of a morning to the last it does not switch off, because
+     * a sleepy thumb that means Stop, or taps it twice, must not cancel the rest. Only [finish] does.
+     */
+    fun switch(on: Boolean, where: Where? = Where.APP) {
+        if (!on) {
+            if (RingService.ringing.value != null) return RingService.stop(where)
+            if (RingService.justStopped || underWay() != null) return redraw()
+        }
+        change(where) { now, zone -> if (on) switchOn(now, zone) else switchOff(now, zone) }
     }
+
+    /** What is still to come of a morning that has begun. */
+    fun underWay(): Stretch? = state.value.underWay(Time.now(), ZoneId.systemDefault())
 
     /** Android says the alarm for [at] is due. */
     fun ring(at: Instant) {
@@ -89,24 +118,44 @@ class Alarms private constructor(private val app: Context) {
         if (alarm != null && alarm.at != memory.lastRang) {
             memory.lastRang = alarm.at
             RingService.start(app, alarm)
+            diary.add(Event.of(Time.now(), Event.What.RANG, listOf(alarm), note = app.problems().joinToString(". ") { it.title }))
         }
         sync()
     }
 
     fun due(at: Instant): Occurrence? = state.value.due(at, Time.now(), ZoneId.systemDefault())
 
-    /** "I'm up": silence now, and nothing more this morning. */
-    fun finish() {
-        RingService.stop()
-        change { now, zone -> finish(now, zone) }
+    /** Nothing more this morning. For when somebody was asked and said that they are up. */
+    fun finish(where: Where?) {
+        RingService.stop(where)
+        change(where) { now, zone -> finish(now, zone) }
     }
 
     /** The phone restarted or its clock was moved, and an alarm may have been due meanwhile. */
     fun catchUp() {
         val now = Time.now()
-        val missed = memory.plannedAt?.let { state.value.missed(it, now, ZoneId.systemDefault()) }
+        val zone = ZoneId.systemDefault()
+        val missed = memory.plannedAt?.let { state.value.missed(it, now, zone) }?.takeIf { it.at != memory.lastRang }
+        noteSilence(now, zone, except = missed?.at)
         sync()
-        if (missed != null && missed.at != memory.lastRang) scheduler.ringLate(missed.at)
+        if (missed != null) scheduler.ringLate(missed.at)
+    }
+
+    /** Writes down which alarms should have rung by now and did not. [except] is one that is about to. */
+    @Synchronized
+    private fun noteSilence(now: Instant, zone: ZoneId, except: Instant? = null) {
+        val starts = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        val new = Watch(now, now - Time.running(), starts, zone)
+        val old = memory.watch
+        if (old != null && old.starts != new.starts) diary.add(Event(new.startedAt.toEpochMilli(), Event.What.RESTARTED))
+        if (old == null || !old.sameClock(new)) {
+            memory.watch = new
+            return
+        }
+        memory.watch = new.copy(until = maxOf(old.until, certainUntil(now)))
+        val rang = diary.events.value.filter { it.what == Event.What.RANG }.mapTo(HashSet()) { it.first }
+        val silent = state.value.silent(old.until, now, zone, rang).filter { it.at != except }
+        if (silent.isNotEmpty()) diary.add(Event.of(now, Event.What.SILENT, silent))
     }
 
     /** Deletes copied sounds that no set uses any more. */

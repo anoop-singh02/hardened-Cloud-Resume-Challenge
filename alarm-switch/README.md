@@ -31,21 +31,24 @@ Phones that have the app update themselves. To send them a new version:
    after updating, so write it for the person holding it.
 3. Merge to `main`.
 
-The workflow then tests the version, uses it on a real Android 17, signs it and puts it on the
-release page. Each phone looks there every six hours and whenever the app is opened. It installs
-the new version by itself once no alarm is near and nobody is using the app.
+The workflow then tests the version and uses it on a real Android 17. Once it has passed on `main`,
+publish it:
+
+    ./publish.sh ALARM_SWITCH_KEY.txt
+
+That signs the version and puts it on the release page. Each phone looks there every six hours and
+whenever the app is opened. It installs the new version by itself once no alarm is near and nobody
+is using the app.
 
 ### The signing key
 
-Android only replaces an app with a version signed by the same key. The workflow finds that key in
-the repository secret `ALARM_SWITCH_KEY`: the PKCS #12 file as Base64 text. Keep a copy somewhere
-safe. If it is lost, phones have to delete the app and install it anew. If somebody else gets it
-and can also write to this repository, they can send phones an app of their own.
+Android only replaces an app with a version signed by the same key. `ALARM_SWITCH_KEY.txt` is that
+key: a PKCS #12 file as Base64 text. It must never get into this repository. If it is lost, phones
+have to delete the app and install it anew. If somebody else gets it and can also write to this
+repository, they can send phones an app of their own.
 
-To make a release by hand, put the two files that this leaves in `app/build/publication` on the
-release page:
-
-    ./gradlew :app:publication -Pkey=/path/to/alarm-switch.p12
+If the repository has the text as a secret named `ALARM_SWITCH_KEY`, the workflow publishes every
+new version by itself.
 
 ## How it is built
 
@@ -54,9 +57,17 @@ release page:
   the updates.
 - `./gradlew test` runs the tests for both and draws every screen and widget to
   `app/build/pictures`.
-- `phone-test.py` uses the app on a running emulator, the way its owner does.
+- `phone-test.py` uses the app on a running emulator, the way its owner does, and touches things
+  the way a sleepy one does.
 - `tools/` makes the logo, the switch and the three alarm sounds.
 
-Two rules hold everywhere. The switch changes exactly the alarms it shows, never others. And an
-alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume turned
-down, or with its sound file gone.
+Three rules hold everywhere:
+
+- The switch changes exactly the alarms it shows, never others.
+- An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
+  turned down, or with its sound file gone.
+- Once a morning has begun, nothing switches off the rest of it without asking. Whoever stops the
+  first alarm is half asleep, and may touch the same place twice.
+
+The app also keeps a record of what rang and of who switched off what, where and when. Its page
+"What happened" is the first place to look if somebody overslept.

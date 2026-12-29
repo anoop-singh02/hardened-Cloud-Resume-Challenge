@@ -1,10 +1,13 @@
 package app.alarmswitch
 
 import android.content.Intent
-import android.widget.RemoteViews
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.OffMeans
+import app.alarmswitch.core.Where
+import app.alarmswitch.core.finish
+import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.ring.RingService
+import java.io.File
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -12,14 +15,16 @@ import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 /** What Android is told to ring, and what happens when it does. */
 @RunWith(RobolectricTestRunner::class)
 class AlarmsTest {
     @get:Rule val night = Night(june(7, 21, 10))
 
-    private fun flip(on: Boolean) = night.tap(TapReceiver.SWITCH) { putExtra(RemoteViews.EXTRA_CHECKED, on) }
+    private fun flip(on: Boolean) = night.tap(if (on) TapReceiver.SWITCH_ON else TapReceiver.SWITCH_OFF)
 
     @Test
     fun `Android is given the next sixty alarms`() {
@@ -81,23 +86,155 @@ class AlarmsTest {
     }
 
     @Test
-    fun `I'm up ends this morning and never touches the next`() {
+    fun `whoever is up ends this morning and never touches the next`() {
         night.with(MORNING)
         night.nextRing()
         night.nextRing()
-        night.tap(TapReceiver.FINISH)
+        night.alarms.finish(Where.ALARM_SCREEN)
+        night.settle()
         assertNull(RingService.ringing.value)
         assertEquals(june(9, 6), night.rings().first())
         assertEquals(emptyList(), night.notices())
     }
 
+    // On 28 December 2026 the first alarm was stopped, and the 24 after it stayed silent.
+
     @Test
-    fun `switching off while an alarm rings silences it and spares tomorrow`() {
+    fun `however often the switch is touched after Stop, the other alarms stay on`() {
+        night.with(MORNING)
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        repeat(3) {
+            flip(false)
+            assertEquals(june(8, 6, 5), night.rings().first())
+            night.at(Time.now().plusSeconds(30))
+        }
+    }
+
+    @Test
+    fun `flipping the switch while an alarm rings only stops that alarm`() {
         night.with(MORNING)
         night.nextRing()
         flip(false)
         assertNull(RingService.ringing.value)
+        assertEquals(june(8, 6, 5), night.rings().first())
+    }
+
+    @Test
+    fun `a second tap after the last alarm leaves tomorrow on, a later one means it`() {
+        night.with(MORNING)
+        repeat(25) { night.nextRing() }
+        night.tap(TapReceiver.STOP)
+        night.at(june(8, 8, 0, 2))
+        flip(false)
         assertEquals(june(9, 6), night.rings().first())
+        night.at(june(8, 8, 1))
+        flip(false)
+        assertEquals(june(10, 6), night.rings().first())
+    }
+
+    @Test
+    fun `however often the tile is tapped, the other alarms stay on`() {
+        night.with(MORNING)
+        night.nextRing()
+        val tile = Robolectric.buildService(SwitchTile::class.java).create().get()
+        tile.onClick()
+        night.settle()
+        assertNull(RingService.ringing.value)
+        tile.onClick()
+        assertEquals(june(8, 6, 5), night.rings().first())
+        assertNull(shadowOf(night.app).nextStartedActivity)
+        // Too late to be meant for Stop. It asks, on the alarm screen.
+        night.at(june(8, 6, 1))
+        tile.onClick()
+        assertTrue(shadowOf(night.app).nextStartedActivity.filterEquals(RingActivity.ask(night.app, Where.TILE).let { shadowOf(it).savedIntent }))
+        assertEquals(june(8, 6, 5), night.rings().first())
+    }
+
+    @Test
+    fun `I'm up in a notification asks before it switches anything off`() {
+        night.with(MORNING)
+        night.nextRing()
+        val question = RingActivity.ask(night.app, Where.NOTIFICATION).let { shadowOf(it).savedIntent }
+        assertTrue(night.press("I'm up")!!.filterEquals(question))
+        assertEquals(june(8, 6, 5), night.rings().first())
+
+        night.press("Stop")
+        assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
+        assertTrue(night.press("I'm up")!!.filterEquals(question))
+        assertEquals(june(8, 6, 5), night.rings().first())
+    }
+
+    @Test
+    fun `the record says what rang, how it ended and who switched off the rest`() {
+        night.with(MORNING)
+        night.nextRing()
+        night.at(june(8, 6, 0, 43))
+        night.tap(TapReceiver.STOP, Where.NOTIFICATION)
+        night.nextRing()
+        night.nextRing()
+        night.at(june(8, 6, 10, 20))
+        night.alarms.finish(Where.ALARM_SCREEN)
+        night.settle()
+        assertEquals(
+            listOf(
+                "6:00 AM  Rang for 43 s, stopped in the notification.",
+                "6:05 AM  Rang until the next one, nobody stopped it.",
+                "6:10 AM  Rang for 20 s, stopped on the alarm screen.",
+                "6:10:20 AM  22 alarms switched off on the alarm screen: 6:15 to 8:00 AM.",
+            ),
+            night.record(),
+        )
+        // It is still there when the app starts anew.
+        night.startApp()
+        assertEquals(4, night.record().size)
+    }
+
+    @Test
+    fun `alarms that Android never delivered are written down`() {
+        night.with(MORNING)
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        night.at(june(8, 6, 12))
+        night.alarms.sync()
+        night.alarms.sync()
+        assertEquals("6:12:00 AM  2 alarms did not ring: 6:05 to 6:10 AM.", night.record().last())
+    }
+
+    @Test
+    fun `alarms the clock was moved past are not missing`() {
+        night.with(MORNING)
+        night.setClock(june(8, 9))
+        night.alarms.sync()
+        assertEquals(emptyList(), night.record())
+    }
+
+    @Test
+    fun `a phone that was off all morning says so`() {
+        night.with(MORNING)
+        night.restart(june(8, 9))
+        assertEquals(listOf("8:59:40 AM  The phone restarted.", "9:00:00 AM  25 alarms did not ring: 6:00 to 8:00 AM."), night.record())
+    }
+
+    @Test
+    fun `the first start after version 1 0 finds what that remembered`() {
+        night.with(MORNING)
+        night.nextRing()
+        night.at(june(8, 6, 0, 45))
+        night.alarms.change { now, zone -> finish(now, zone) }
+        // Version 1.0 left no record behind.
+        File(night.app.earlyStorage().filesDir, "record.json").delete()
+        night.startApp()
+        night.at(june(8, 19))
+        night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
+        assertEquals(
+            listOf(
+                "6:00 AM  Rang. Version 1.0 remembered only the last one that rang.",
+                "6:00:45 AM  24 alarms switched off: 6:05 to 8:00 AM.",
+                "7:00:00 PM  The app updated itself. This is version ${BuildConfig.VERSION_NAME}.",
+            ),
+            night.record(),
+        )
     }
 
     @Test
@@ -113,9 +250,10 @@ class AlarmsTest {
     @Test
     fun `after a restart the alarms are set again`() {
         night.with(MORNING)
-        night.event(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+        night.restart(june(8, 3))
         assertEquals(june(8, 6), night.rings().first())
         assertNull(night.settle())
+        assertEquals(listOf("2:59:40 AM  The phone restarted."), night.record())
     }
 
     @Test
@@ -123,10 +261,10 @@ class AlarmsTest {
         night.with(MORNING)
         night.at(june(8, 5, 58))
         night.alarms.sync()
-        night.at(june(8, 6, 2))
-        night.event(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+        night.restart(june(8, 6, 2))
         assertEquals(june(8, 6, 2, 2), night.nextRing())
         assertEquals(june(8, 6), night.settle()!!.at)
+        assertEquals(listOf("6:01:40 AM  The phone restarted.", "6:00 AM  Rang 2 min 2 s late."), night.record())
     }
 
     @Test

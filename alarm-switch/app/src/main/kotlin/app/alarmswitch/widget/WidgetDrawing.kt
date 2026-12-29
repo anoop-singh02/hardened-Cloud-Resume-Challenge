@@ -10,13 +10,16 @@ import android.graphics.Paint
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.graphics.ColorUtils
 import app.alarmswitch.R
 import app.alarmswitch.Stairs
 import app.alarmswitch.TapReceiver
 import app.alarmswitch.core.Face
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Step
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.Why
+import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.tap
 import app.alarmswitch.ui.MainActivity
 import app.alarmswitch.ui.PASSED
@@ -24,7 +27,8 @@ import kotlin.math.roundToInt
 
 /**
  * What the widget looks like right now. [ringing] names the alarm that is going off, if any.
- * While one is, the switch gives way to a Stop button, so a tap can only mean that alarm.
+ * While one is, the switch gives way to "Stop", so a tap can only mean that alarm. After it, "I'm up"
+ * stays there until the last alarm of the morning, so a second tap cannot flip the switch.
  */
 class WidgetDrawing(
     private val context: Context,
@@ -36,6 +40,15 @@ class WidgetDrawing(
     private val ground = if (bright) palette.lit else palette.off
     private val strong = if (bright) palette.ink else palette.moon
     private val soft = if (bright) palette.inkSoft else palette.moonSoft
+
+    /** What a tap does while there is no switch: stops this alarm, or asks about the rest of the morning. */
+    private val button: Pair<String, PendingIntent>? = when {
+        ringing != null -> "Stop" to tap(context, TapReceiver.STOP, Where.WIDGET)
+        face.begun -> "I'm up" to RingActivity.ask(context, Where.WIDGET)
+        else -> null
+    }
+
+    private val flip = tap(context, if (face.on) TapReceiver.SWITCH_OFF else TapReceiver.SWITCH_ON, Where.WIDGET)
 
     fun at(sizes: List<SizeF>): RemoteViews =
         if (sizes.size == 1) draw(sizes.single()) else RemoteViews(sizes.take(16).associateWith(::draw))
@@ -72,7 +85,7 @@ class WidgetDrawing(
         setViewVisibility(R.id.keep_off, if (offer) View.VISIBLE else View.GONE)
         setTextColor(R.id.keep_off, palette.moon)
         tint(R.id.keep_off, palette.offTrack)
-        setOnClickPendingIntent(R.id.keep_off, tap(context, TapReceiver.KEEP_OFF))
+        setOnClickPendingIntent(R.id.keep_off, tap(context, TapReceiver.KEEP_OFF, Where.WIDGET))
     }
 
     private fun small(size: SizeF) = plate(R.layout.widget_small, size, reach = 0.5f).apply {
@@ -83,22 +96,15 @@ class WidgetDrawing(
     }
 
     private fun tiny(size: SizeF) = plate(R.layout.widget_tiny, size, reach = 0.4f).apply {
-        val word = if (ringing != null) "Stop" else if (face.why == Why.EMPTY) "Set up" else if (face.on) "On" else "Off"
-        write(R.id.headline, word, strong)
+        val word = if (face.why == Why.EMPTY) "Set up" else if (face.on) "On" else "Off"
+        write(R.id.headline, button?.first ?: word, strong)
         val icon = if (ringing != null) R.drawable.ic_stop else if (face.on) R.drawable.ic_alarm else R.drawable.ic_alarm_off
         setImageViewResource(R.id.icon, icon)
         setColorStateList(R.id.icon, "setImageTintList", ColorStateList.valueOf(strong))
-        if (ringing == null && face.why == Why.EMPTY) return@apply
-        val action = when {
-            ringing != null -> TapReceiver.STOP
-            face.on -> TapReceiver.SWITCH_OFF
-            else -> TapReceiver.SWITCH_ON
-        }
-        setOnClickPendingIntent(android.R.id.background, tap(context, action))
-        setContentDescription(
-            android.R.id.background,
-            if (ringing != null) "Stop the $ringing" else "${face.headline}. ${face.detail}. Switch ${if (face.on) "off" else "on"}",
-        )
+        if (button == null && face.why == Why.EMPTY) return@apply
+        setOnClickPendingIntent(android.R.id.background, button?.second ?: flip)
+        val spoken = button?.first ?: "Switch ${if (face.on) "off" else "on"}"
+        setContentDescription(android.R.id.background, "${ringing ?: "${face.headline}. ${face.detail}"}. $spoken")
     }
 
     private fun plate(layout: Int, size: SizeF, reach: Float) = RemoteViews(context.packageName, layout).apply {
@@ -112,27 +118,28 @@ class WidgetDrawing(
         )
     }
 
-    /** The switch itself moves the moment it is touched. Everything else follows from the new alarms. */
+    /**
+     * The switch only shows how things are. A tap on it is caught by the view around it, because a
+     * switch that listens for itself also flips when a swipe between two pages of the home screen
+     * starts on it, and when the home screen restarts and puts back how it was some time ago.
+     */
     private fun RemoteViews.switch() {
-        val hasSwitch = ringing == null && face.why != Why.EMPTY
-        setViewVisibility(R.id.toggle, if (hasSwitch) View.VISIBLE else View.GONE)
-        setViewVisibility(R.id.stop, if (ringing != null) View.VISIBLE else View.GONE)
-        setTextColor(R.id.stop, palette.lit)
-        tint(R.id.stop, palette.ink)
-        setOnClickPendingIntent(R.id.stop, tap(context, TapReceiver.STOP))
+        setViewVisibility(R.id.flip, if (button == null && face.why != Why.EMPTY) View.VISIBLE else View.GONE)
+        setViewVisibility(R.id.pill, if (button != null) View.VISIBLE else View.GONE)
+        if (button != null) {
+            val (word, onTap) = button
+            write(R.id.pill, word, if (ringing != null) palette.lit else palette.ink)
+            tint(R.id.pill, if (ringing != null) palette.ink else ColorUtils.setAlphaComponent(palette.ink, 0x22))
+            setOnClickPendingIntent(R.id.pill, onTap)
+        }
 
         setCompoundButtonChecked(R.id.toggle, face.on)
         setColorStateList(R.id.toggle, "setTrackTintList", onOff(palette.ink, palette.moon))
         setColorStateList(R.id.toggle, "setThumbTintList", onOff(palette.lit, palette.moonSoft))
-        setContentDescription(R.id.toggle, face.spoken)
-        setOnCheckedChangeResponse(R.id.toggle, RemoteViews.RemoteResponse.fromPendingIntent(flipped()))
+        setContentDescription(R.id.flip, face.spoken)
+        setCharSequence(R.id.flip, "setStateDescription", if (face.on) "On" else "Off")
+        setOnClickPendingIntent(R.id.flip, flip)
     }
-
-    /** Mutable, so that the home screen can add which way the switch was flipped. */
-    private fun flipped(): PendingIntent = PendingIntent.getBroadcast(
-        context, 0, Intent(context, TapReceiver::class.java).setAction(TapReceiver.SWITCH),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-    )
 
     private fun stairs(size: SizeF, reach: Float): Bitmap {
         val density = context.resources.displayMetrics.density

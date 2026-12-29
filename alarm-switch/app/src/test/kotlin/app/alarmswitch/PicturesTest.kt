@@ -1,9 +1,6 @@
 package app.alarmswitch
 
-import android.os.Looper
 import android.util.SizeF
-import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +27,7 @@ import app.alarmswitch.core.Book
 import app.alarmswitch.core.Colour
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Settings
-import app.alarmswitch.core.face
+import app.alarmswitch.core.Where
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.save
 import app.alarmswitch.core.switchOff
@@ -38,23 +35,20 @@ import app.alarmswitch.ring.RingScreen
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.EditScreen
 import app.alarmswitch.ui.HomeScreen
+import app.alarmswitch.ui.RecordScreen
 import app.alarmswitch.ui.SettingsScreen
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
 import app.alarmswitch.ui.shades
-import app.alarmswitch.widget.WidgetDrawing
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.DayOfWeek
-import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private const val PICTURES = "build/pictures"
@@ -87,7 +81,8 @@ class PicturesTest {
         compose.onAllNodes(isRoot()).onLast().captureRoboImage("$PICTURES/$name.png")
     }
 
-    private fun home(name: String) = screen(name) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}) }
+    private fun home(name: String, act: () -> Unit = {}) =
+        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}) }
 
     @Test
     fun `home, on`() {
@@ -107,6 +102,56 @@ class PicturesTest {
     fun `home, all of it`() {
         sunday.with(MORNING, swim)
         home("home-all")
+    }
+
+    /** Monday, a minute after the first alarm was stopped. */
+    private fun underWay() {
+        sunday.with(MORNING, swim)
+        sunday.alarms.memory.settled = setOf("old alarms", "updates")
+        sunday.nextRing()
+        sunday.at(june(8, 6, 0, 43))
+        sunday.tap(TapReceiver.STOP)
+        sunday.at(june(8, 6, 2))
+    }
+
+    @Test
+    @Config(qualifiers = "+h1900dp")
+    fun `home, while a morning is under way`() {
+        underWay()
+        home("home-under-way")
+    }
+
+    @Test
+    fun `home, asking before it switches off the rest of a morning`() {
+        underWay()
+        home("home-asks") { compose.onNodeWithContentDescription("Alarms for today").performClick() }
+    }
+
+    @Test
+    fun `home, after alarms that did not ring`() {
+        underWay()
+        sunday.at(june(8, 10))
+        // The app does this each time it is opened.
+        sunday.alarms.sync()
+        home("home-silent")
+    }
+
+    @Test
+    fun `what happened`() {
+        underWay()
+        repeat(3) { sunday.nextRing() }
+        sunday.at(june(8, 6, 15, 12))
+        sunday.alarms.finish(Where.ALARM_SCREEN)
+        sunday.settle()
+        sunday.at(june(8, 21))
+        sunday.alarms.switch(false, Where.WIDGET)
+        sunday.alarms.switch(true, Where.WIDGET)
+        sunday.nextRing()
+        sunday.at(june(9, 6, 0, 8))
+        sunday.tap(TapReceiver.STOP)
+        sunday.at(june(9, 6, 21))
+        sunday.alarms.sync()
+        screen("record") { RecordScreen(sunday.alarms) {} }
     }
 
     @Test
@@ -171,10 +216,24 @@ class PicturesTest {
     @Test
     fun `after stopping one`() = ring("ring-stopped", 3, 26f) { compose.onAllNodesWithText("Stop").onFirst().performClick() }
 
+    private fun sayImUp() = compose.onAllNodesWithText("I'm up").onFirst().performClick()
+
     @Test
-    fun `after cancelling the rest`() = ring("ring-finished", 3, 26f) {
-        compose.onAllNodesWithText("I'm up").onFirst().performSemanticsAction(SemanticsActions.OnClick)
-        sunday.alarms.finish()
+    fun `asking about the rest`() = ring("ring-question", 3, 26f) { sayImUp() }
+
+    @Test
+    @Config(qualifiers = "w918dp-h411dp-land-420dpi")
+    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3, 26f) { sayImUp() }
+
+    @Test
+    fun `asking about the last one`() = ring("ring-question-last", 24, 96f) { sayImUp() }
+
+    @Test
+    fun `after switching off the rest`() = ring("ring-finished", 3, 26f) {
+        sayImUp()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodesWithText("Yes, I'm up").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil { sunday.rings().first() == june(9, 6) }
     }
 
     @Test
@@ -206,24 +265,13 @@ class PicturesTest {
             sunday.alarms.change { _, _ -> book }
             draw("widget-$shape-$state", size, null, now)
         }
-        val ringing = june(8, 6, 35)
         sunday.alarms.change { _, _ -> on }
-        for ((shape, size) in sizes) draw("widget-$shape-ringing", size, "6:35 AM alarm", ringing)
+        for ((shape, size) in sizes) {
+            draw("widget-$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
+            draw("widget-$shape-under-way", size, null, june(8, 6, 36))
+        }
     }
 
-    private fun draw(name: String, size: SizeF, ringing: String?, now: java.time.Instant) {
-        val app = sunday.app
-        val alarms = sunday.alarms
-        val face = alarms.book.value.face(now, NEW_YORK, app.wording())
-        val views = WidgetDrawing(app, face, alarms.palette(), ringing).draw(size)
-        val density = app.resources.displayMetrics.density
-        val width = (size.width * density).roundToInt()
-        val height = (size.height * density).roundToInt()
-        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        val frame = FrameLayout(screen)
-        frame.addView(views.apply(screen, frame))
-        screen.setContentView(frame, FrameLayout.LayoutParams(width, height))
-        shadowOf(Looper.getMainLooper()).idle()
-        frame.captureRoboImage("$PICTURES/$name.png")
-    }
+    private fun draw(name: String, size: SizeF, ringing: String?, now: java.time.Instant) =
+        sunday.widget(size, now, ringing).captureRoboImage("$PICTURES/$name.png")
 }
