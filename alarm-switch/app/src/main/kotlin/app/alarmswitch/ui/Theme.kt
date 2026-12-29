@@ -35,6 +35,7 @@ data class Shades(private val palette: Palette) {
     val control = Color(palette.control)
     val moon = Color(palette.moon)
     val moonSoft = Color(palette.moonSoft)
+    val dusk = Color(palette.dusk)
 }
 
 val LocalShades = staticCompositionLocalOf<Shades> { error("Wrap this in SwitchTheme") }

@@ -3,13 +3,27 @@
 One switch for a whole morning of alarms, on the home screen of an Android phone.
 
 You say when to wake up once, for example 6:00 to 8:00 every 5 minutes on weekdays. From then on
-the alarms set themselves, each one a little louder than the one before. The widget turns all of
-them off or on with one tap, and off means the next morning only, so nobody has to remember to turn
-them back on.
+the alarms set themselves, each one a little louder than the one before. A widget turns all of them
+off or on with one tap, and off means the next morning only, so nobody has to remember to turn them
+back on.
 
 It needs Android 14 or newer and was made for a Pixel 10 Pro on Android 17. It has nothing to do
 with the rest of this repository, and nothing outside this folder and
 [its workflow](../.github/workflows/alarm-switch.yml) belongs to it.
+
+## On the home screen
+
+There are three widgets. The app offers them on a page of its own, and the home screen has them in
+its list.
+
+- **Alarm switch** says when the alarms ring, and switches all of them.
+- **Alarm sun** does the same, but is round. Every alarm is a ray, as long as it is loud. When they
+  are off, a moon is left.
+- **Alarm week** has a window for each of the next seven days, lit if its alarms are on. A tap
+  switches that day and no other.
+
+From Android 16 on they move whenever something changes, unless animations are switched off in the
+phone's settings.
 
 ## Installing it
 
@@ -46,7 +60,7 @@ repository, they can send phones an app of their own.
 ## How it is built
 
 - `core/` decides what rings and when. It is plain Kotlin and knows nothing about Android.
-- `app/` is everything that touches the phone: the alarms, the sound, the widget, the screens and
+- `app/` is everything that touches the phone: the alarms, the sound, the widgets, the screens and
   the updates.
 - `./gradlew test` runs the tests for both and draws every screen and widget to
   `app/build/pictures`.
@@ -54,13 +68,23 @@ repository, they can send phones an app of their own.
   the way a sleepy one does.
 - `tools/` makes the logo, the switch and the three alarm sounds.
 
-Three rules hold everywhere:
+Each widget has two classes. Its `Drawing` says how it looks and what a tap does. Its `Film` leads
+from how it looked before to how it looks now. That is a
+[Remote Compose](https://developer.android.com/jetpack/androidx/releases/compose-remote) document,
+which the home screen plays by itself while the app sleeps. Three seconds later the plain drawing
+takes its place. So a film can fail and nothing is lost: not a tap, not an alarm, not even the
+picture. And before anybody sees one, the app plays them to itself. If they come out wrong on this
+phone, its widgets stand still.
+
+Four rules hold everywhere:
 
 - The switch changes exactly the alarms it shows, never others.
 - An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
   turned down, or with its sound file gone.
 - Once a morning has begun, nothing switches off the rest of it without asking. Whoever stops the
   first alarm is half asleep, and may touch the same place twice.
+- The alarm screen is dark and leaves the brightness to the phone, however loud the alarm has got. It
+  is the first thing somebody sees who was asleep a moment ago.
 
 The app also keeps a record of what rang and of who switched off what, where and when. Its page
 "What happened" is the first place to look if somebody overslept.

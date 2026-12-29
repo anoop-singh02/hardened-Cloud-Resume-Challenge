@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlinx.serialization.Serializable
 
 /** Puts times, days and counts into the words shown in the app and on the widget. */
 class Wording(
@@ -67,7 +68,25 @@ class Wording(
 
     private fun midSentence(day: String) = if (day == "Today" || day == "Tomorrow") day.lowercase() else day
 
+    /** "today at 6:00 AM", "on Monday at 6:00 AM" */
+    fun moment(at: Instant, now: Instant): String {
+        val day = dayInSentence(at, now)
+        return "${if (day == "today" || day == "tomorrow") day else "on $day"} at ${clock(at)}"
+    }
+
     fun shortDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+
+    fun fullDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+
+    /** "today", "Fri" or, more than six days away, "Jan 2". */
+    fun brief(at: Instant, now: Instant): String {
+        val on = at.atZone(zone).toLocalDate()
+        return when (ChronoUnit.DAYS.between(now.atZone(zone).toLocalDate(), on)) {
+            0L -> "today"
+            in 1L..6L -> shortDay(on)
+            else -> on.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " ${on.dayOfMonth}"
+        }
+    }
 
     /** "7 h 42 min", "5 min", "3 days 4 h". */
     fun span(from: Instant, to: Instant): String {
@@ -126,11 +145,13 @@ class Wording(
 }
 
 /** One step of the staircase: one alarm, as tall as it is loud. */
+@Serializable
 data class Step(val loudness: Int, val state: State) {
     enum class State { RINGS, OFF, PASSED }
 }
 
 /** The words and steps shown next to the switch, the same in the app and on the widget. */
+@Serializable
 data class Face(
     val why: Why,
     /** "Tomorrow" */
@@ -147,6 +168,8 @@ data class Face(
     val wait: String,
     /** When off: what happens next, such as "Back on Friday at 6:00 AM" */
     val back: String,
+    /** The same in as few words as possible: "Back Fri", or empty */
+    val backShort: String,
     val steps: List<Step>,
     /** Whether one of these alarms has gone off already and the rest are still to come. */
     val begun: Boolean = false,
@@ -187,6 +210,7 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
         day = if (look.why == Why.EMPTY) "No alarms yet" else "All sets are off",
         digits = "", half = "", until = "", count = "", wait = "",
         back = if (look.why == Why.EMPTY) "Tap to set them up" else "Switch on to use them all",
+        backShort = "",
         steps = emptyList(),
     )
     val first = left.first.at
@@ -201,11 +225,11 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
         wait = if (look.on) words.span(now, first) else "",
         back = when {
             look.on -> ""
-            look.backOn != null ->
-                "Back on ${words.dayInSentence(look.backOn.at, now)} at ${words.clock(look.backOn.at)}"
+            look.backOn != null -> "Back ${words.moment(look.backOn.at, now)}"
             look.why == Why.PAUSED -> "Off until you switch them on"
             else -> "Nothing else is set after this"
         },
+        backShort = look.backOn?.takeUnless { look.on }?.let { "Back ${words.brief(it.at, now)}" }.orEmpty(),
         steps = look.stretch.alarms.distinctBy { it.at }.map {
             Step(
                 it.slot.loudness,

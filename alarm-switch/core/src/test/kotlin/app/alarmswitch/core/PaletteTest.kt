@@ -38,6 +38,9 @@ class PaletteTest {
             atLeast(4.5, p.moon, p.control, "text on a control")
             atLeast(7.0, p.lit, p.off, "on against off")
             atLeast(3.0, p.moonSoft, p.offTrack, "the knob on its track when off")
+            atLeast(4.5, p.moon, p.dusk, "text on the large buttons of the alarm screen")
+            atLeast(3.0, p.dusk, p.night, "a large button on the alarm screen")
+            atLeast(4.0, p.lit, p.dusk, "a large button there gives off far less light than something lit")
         }
     }
 

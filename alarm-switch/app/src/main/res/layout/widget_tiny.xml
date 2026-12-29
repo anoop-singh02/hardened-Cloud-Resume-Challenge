@@ -29,8 +29,12 @@
         <TextView
             android:id="@+id/headline"
             style="@style/WidgetText.Headline"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="15sp" />
+            android:layout_width="match_parent"
+            android:layout_height="20dp"
+            android:layout_marginHorizontal="4dp"
+            android:autoSizeMaxTextSize="15sp"
+            android:autoSizeMinTextSize="6dp"
+            android:autoSizeTextType="uniform"
+            android:gravity="center" />
     </LinearLayout>
 </FrameLayout>

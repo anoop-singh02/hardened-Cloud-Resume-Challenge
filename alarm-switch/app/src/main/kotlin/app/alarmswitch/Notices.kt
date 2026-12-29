@@ -116,9 +116,8 @@ internal object Notices {
         if (look.on) return
         val words = context.wording()
         val times = "${words.range(left.first.at, left.last.at)}, ${words.alarms(left.count)}"
-        val day = words.dayInSentence(left.first.at, now)
         post(context, EVENING_ID, EVENING) {
-            setContentTitle(if (day == "tomorrow") "Tomorrow's alarms are off" else "The alarms $day are off")
+            setContentTitle("${words.day(left.first.at, now)}'s alarms are off")
             setContentText("$times. ${book.face(now, zone, words).back}.")
             setAutoCancel(true)
             addAction(action(context, "Turn on", TapReceiver.SWITCH_ON))

@@ -160,6 +160,10 @@ fun Book.look(now: Instant, zone: ZoneId): Look {
  */
 fun Book.underWay(now: Instant, zone: ZoneId): Stretch? = underWay(look(now, zone), now)
 
+/** Whether alarms of [date] are what is still to come of such a morning. */
+fun Book.isUnderWay(date: LocalDate, now: Instant, zone: ZoneId): Boolean =
+    underWay(now, zone)?.alarms.orEmpty().any { it.date == date }
+
 internal fun Book.underWay(look: Look, now: Instant): Stretch? =
     look.left.takeIf { look.on && look.stretch!!.alarms.any { it.at <= now && !isOff(it) } }
 
@@ -173,6 +177,7 @@ enum class DayState {
     DONE,
 }
 
+/** [first] is the alarm that rings first, or would if this day was switched on. */
 data class DayLook(val date: LocalDate, val state: DayState, val first: Occurrence? = null, val count: Int = 0)
 
 fun Book.week(now: Instant, zone: ZoneId, days: Int = 7): List<DayLook> {
@@ -182,7 +187,7 @@ fun Book.week(now: Instant, zone: ZoneId, days: Int = 7): List<DayLook> {
 
 internal fun Book.day(date: LocalDate, now: Instant, zone: ZoneId): DayLook {
     val all = alarmsOn(date, zone)
-    if (all.isEmpty()) return DayLook(date, DayState.NONE)
+    if (all.isEmpty()) return DayLook(date, DayState.NONE, borrowed(date, now, zone))
     val coming = all.filter { it.at > now }
     if (coming.isEmpty()) return DayLook(date, DayState.DONE, all.first(), 0)
     val ringing = coming.filterNot(::isOff)
@@ -192,6 +197,10 @@ internal fun Book.day(date: LocalDate, now: Instant, zone: ZoneId): DayLook {
         DayLook(date, DayState.RINGS, ringing.first(), ringing.distinctBy { it.at }.size)
     }
 }
+
+/** The first alarm that a day without any would get from the main set, unless it is too late for that. */
+private fun Book.borrowed(date: LocalDate, now: Instant, zone: ZoneId): Occurrence? =
+    mainSet()?.let { set -> runOn(set, set.slots().filter { it.rings }, date, zone).firstOrNull { it.at > now } }
 
 internal fun Book.alarmsOn(date: LocalDate, zone: ZoneId): List<Occurrence> =
     sets.filter { it.enabled && hasRun(it, date) }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,14 +57,13 @@ import app.alarmswitch.core.Settings
 import app.alarmswitch.core.testAlarm
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
-import app.alarmswitch.widget.SwitchWidget
 import app.alarmswitch.wording
 import kotlinx.coroutines.delay
 
 private const val TEST_SECONDS = 10
 
 @Composable
-internal fun SettingsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
+internal fun SettingsScreen(alarms: Alarms, book: Book, onWidgets: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val settings = book.settings
     val change = { edit: Settings.() -> Settings ->
@@ -81,7 +81,7 @@ internal fun SettingsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
             Colours(alarms, settings.colour) { change { copy(colour = it) } }
             Test(alarms)
             Health()
-            Extras(context)
+            Extras(context, onWidgets)
             Versions()
             About()
             Spacer(Modifier.height(24.dp).navigationBarsPadding())
@@ -234,11 +234,11 @@ private fun Health() {
 }
 
 @Composable
-private fun Extras(context: Context) {
+private fun Extras(context: Context, onWidgets: () -> Unit) {
     SectionTitle("More places for the switch")
     Card {
         Column(Modifier.padding(vertical = 8.dp)) {
-            LinkRow(R.drawable.ic_widgets, "Add the widget to your home screen") { SwitchWidget.offer(context) }
+            LinkRow(R.drawable.ic_widgets, "Widgets for your home screen", onWidgets)
             LinkRow(R.drawable.ic_add, "Add it to Quick Settings") { offerTile(context) }
             LinkRow(R.drawable.ic_open, "Open your Clock app's alarms") { context.openClockApp() }
         }
@@ -289,7 +289,7 @@ private fun Versions() {
                     color = shades.moon, style = Type.body,
                 )
             }
-            Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 if (!allowed) PillButton("Allow", { context.open(updates.askToBeAllowed()) }, strong = true)
                 when (val at = progress) {
                     is Progress.Ready -> PillButton("Install now", { updates.installNow(at.release) }, strong = allowed)

@@ -70,6 +70,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // The library that writes the widgets' films is not finished. Its version is fixed, and tests play what it writes.
+        disable += "RestrictedApi"
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
@@ -89,6 +94,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.coroutines.android)
+    implementation(libs.remote.compose)
 
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.robolectric)

@@ -2,7 +2,6 @@ package app.alarmswitch.ring
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,31 +24,31 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,13 +62,14 @@ import app.alarmswitch.core.restAfter
 import app.alarmswitch.core.ringAgain
 import app.alarmswitch.core.ringing
 import app.alarmswitch.core.underWay
-import app.alarmswitch.ui.Shades
+import app.alarmswitch.ui.OneLine
 import app.alarmswitch.ui.Type
 import app.alarmswitch.ui.rememberNow
 import app.alarmswitch.ui.shades
 import app.alarmswitch.wording
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.min
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -86,9 +86,9 @@ internal sealed interface After {
 /** Somebody said "I'm up", and is asked whether to switch off the rest. Each time is a new question. */
 internal class Asked(val where: Where) : After
 
-/** [asked] is a question that was brought here from outside. [onLevel] gets the loudness as it climbs, and null once it is quiet. */
+/** [asked] is a question that was brought here from outside. */
 @Composable
-internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit, onLevel: (Float?) -> Unit = {}) {
+internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
     val alarms = Alarms.of(LocalContext.current)
     val book by alarms.book.collectAsStateWithLifecycle()
     val ringing by RingService.ringing.collectAsStateWithLifecycle()
@@ -115,7 +115,6 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit, onLevel: (Flo
             alarm = alarm,
             rest = book.restAfter(alarm, zone),
             words = words,
-            onLevel = onLevel,
             onStop = { stop(After.Stopped(alarm)) },
             onUp = { stop(Asked(Where.ALARM_SCREEN)) },
             onAgain = { again(alarm) },
@@ -125,7 +124,6 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit, onLevel: (Flo
 
     val shown = after
     LaunchedEffect(shown) {
-        onLevel(null)
         when (shown) {
             is Asked -> delay(30_000)
             is After.Stopped -> delay(12_000)
@@ -164,58 +162,8 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit, onLevel: (Flo
 private fun next(at: Instant?, now: Instant, words: Wording) =
     if (at == null) "Nothing else is set." else "Next alarm: ${words.dayInSentence(at, now)} at ${words.clock(at)}."
 
-/** The screen is painted twice, in the dark and in the light, and the light rises with the sound. */
-private class Paint(val text: Color, val soft: Color, val button: Color, val onButton: Color)
-
-private fun Shades.unlit() = Paint(text = moon, soft = moonSoft, button = lit, onButton = ink)
-private fun Shades.lit() = Paint(text = ink, soft = inkSoft, button = ink, onButton = lit)
-
 @Composable
-private fun Ringing(
-    alarm: Occurrence,
-    rest: Stretch?,
-    words: Wording,
-    onLevel: (Float?) -> Unit,
-    onStop: () -> Unit,
-    onUp: () -> Unit,
-    onAgain: () -> Unit,
-) {
-    val level by RingService.level.collectAsStateWithLifecycle()
-    val light by animateFloatAsState(level / 100, tween(140, easing = LinearEasing), label = "light")
-    LaunchedEffect(Unit) {
-        // Twice a second is as smooth as the eye needs, and spares the window manager.
-        snapshotFlow { (level / 2).toInt() * 2f }.collect {
-            onLevel(it)
-            delay(500)
-        }
-    }
-
-    val shades = shades
-    val face = @Composable { paint: Paint, live: Boolean -> Face(alarm, rest, words, paint, live, onStop, onUp, onAgain) }
-    Box(Modifier.fillMaxSize().background(shades.night)) {
-        face(shades.unlit(), true)
-        Box(
-            Modifier.matchParentSize().clearAndSetSemantics {}.drawWithContent {
-                clipRect(top = size.height * (1 - light)) {
-                    drawRect(shades.lit)
-                    this@drawWithContent.drawContent()
-                }
-            },
-        ) { face(shades.lit(), false) }
-    }
-}
-
-@Composable
-private fun Face(
-    alarm: Occurrence,
-    rest: Stretch?,
-    words: Wording,
-    paint: Paint,
-    live: Boolean,
-    onStop: () -> Unit,
-    onUp: () -> Unit,
-    onAgain: () -> Unit,
-) {
+private fun Ringing(alarm: Occurrence, rest: Stretch?, words: Wording, onStop: () -> Unit, onUp: () -> Unit, onAgain: () -> Unit) {
     val now = rememberNow()
     val title = listOf(alarm.set.name.trim(), "${words.clock(alarm.at)} alarm").filter { it.isNotEmpty() }.joinToString(", ")
     val note = when {
@@ -225,16 +173,16 @@ private fun Face(
     }
     WordsAndButtons(
         words = {
-            Text(title, color = paint.soft, style = Type.strong)
-            BigTime(words.digits(now), paint.text)
-            Text(note, color = paint.text, style = Type.heading)
+            Text(title, color = shades.moonSoft, style = Type.strong)
+            BigTime(words.digits(now))
+            Text(note, color = shades.moon, style = Type.heading)
         },
         buttons = {
-            BigButton("Stop", paint, live, onStop)
+            BigButton("Stop", onStop)
             if (rest == null) {
-                QuietButton("Ring again in $AGAIN_MINUTES minutes", paint, live, onClick = onAgain)
+                QuietButton("Ring again in $AGAIN_MINUTES minutes", onClick = onAgain)
             } else {
-                QuietButton("I'm up", paint, live, note = "Asks about ${words.others(rest)}", onClick = onUp)
+                QuietButton("I'm up", note = "Asks about ${words.others(rest)}", onClick = onUp)
             }
         },
     )
@@ -242,23 +190,40 @@ private fun Face(
 
 /** Words over buttons, or next to them on a phone that lies on its side. */
 @Composable
-private fun WordsAndButtons(
-    modifier: Modifier = Modifier,
-    words: @Composable ColumnScope.() -> Unit,
-    buttons: @Composable ColumnScope.() -> Unit,
-) {
-    BoxWithConstraints(modifier.fillMaxSize().safeDrawingPadding().padding(EDGE)) {
+private fun WordsAndButtons(words: @Composable ColumnScope.() -> Unit, buttons: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(shades.night).safeDrawingPadding().padding(EDGE)) {
         val stacked = Arrangement.spacedBy(GAP, Alignment.Bottom)
         if (maxHeight < 480.dp) {
+            // Smaller by as much whatever they say, so that each stays where it was.
+            val smaller = LocalDensity.current.let { Density(it.density * min(1f, maxHeight / MOST_HEIGHT), it.fontScale) }
             Row(Modifier.fillMaxSize(), Arrangement.spacedBy(24.dp)) {
-                Column(Modifier.weight(1.2f).fillMaxHeight(), Arrangement.Center, content = words)
-                Column(Modifier.weight(1f).fillMaxHeight(), stacked, content = buttons)
+                Words(Modifier.weight(1.2f).fillMaxHeight(), words)
+                CompositionLocalProvider(LocalDensity provides smaller) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), stacked, content = buttons)
+                }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, content = words)
+                Words(Modifier.weight(1f).fillMaxWidth().padding(bottom = GAP), words)
                 Column(Modifier.fillMaxWidth(), stacked, content = buttons)
             }
+        }
+    }
+}
+
+@Composable
+private fun Words(modifier: Modifier, words: @Composable ColumnScope.() -> Unit) =
+    Box(modifier, Alignment.CenterStart) { Column(Modifier.shrinking(), content = words) }
+
+/** What needs more height than there is becomes smaller as a whole, so nothing is cut off. */
+private fun Modifier.shrinking() = layout { measurable, room ->
+    val whole = measurable.measure(room.copy(maxHeight = Constraints.Infinity))
+    val scale = min(1f, room.maxHeight / whole.height.toFloat())
+    layout((whole.width * scale).toInt(), (whole.height * scale).toInt()) {
+        whole.placeWithLayer(0, 0) {
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0f, 0f)
         }
     }
 }
@@ -268,49 +233,55 @@ private val GAP = 14.dp
 private val STOP_HEIGHT = 116.dp
 private val UP_HEIGHT = 84.dp
 
+/** What the question takes. */
+private val MOST_HEIGHT = UP_HEIGHT + GAP * 4 + STOP_HEIGHT + UP_HEIGHT
+
 /** As large as fits, whatever the phone's text size. */
 @Composable
-private fun BigTime(text: String, colour: Color, largest: Int = 148) {
+private fun BigTime(text: String, largest: Int = 148) {
     BasicText(
-        text, Modifier.fillMaxWidth(), Type.clock.copy(color = colour), maxLines = 1,
+        text, Modifier.fillMaxWidth(), Type.clock.copy(color = shades.moon), maxLines = 1,
         autoSize = TextAutoSize.StepBased(minFontSize = 48.sp, maxFontSize = largest.sp, stepSize = 2.sp),
     )
 }
 
 @Composable
-private fun BigButton(text: String, paint: Paint, live: Boolean, onClick: () -> Unit) {
+private fun BigButton(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(STOP_HEIGHT).clip(CircleShape).background(paint.button)
-            .then(if (live) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+        Modifier.fillMaxWidth().height(STOP_HEIGHT).clip(CircleShape).background(shades.dusk).clickable(role = Role.Button, onClick = onClick),
         Alignment.Center,
-    ) { Text(text, color = paint.onButton, style = Type.title.copy(fontSize = 34.sp), textAlign = TextAlign.Center) }
+    ) { OneLine(text, shades.moon, Type.title.copy(fontSize = 34.sp), Modifier.padding(horizontal = EDGE)) }
 }
 
 @Composable
-private fun QuietButton(text: String, paint: Paint, live: Boolean, modifier: Modifier = Modifier, note: String = "", onClick: () -> Unit) {
-    Column(
-        modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(paint.text.copy(alpha = 0.12f))
-            .then(if (live) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-        Arrangement.Center, Alignment.CenterHorizontally,
-    ) {
-        Text(text, color = paint.text, style = Type.heading, textAlign = TextAlign.Center)
-        if (note.isNotEmpty()) Text(note, color = paint.text, style = Type.small)
-    }
+private fun QuietButton(text: String, modifier: Modifier = Modifier, note: String = "", onClick: () -> Unit) {
+    Box(
+        modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(shades.moon.copy(alpha = 0.12f)).clickable(role = Role.Button, onClick = onClick),
+        Alignment.Center,
+    ) { ButtonWords(text, note) }
 }
+
+@Composable
+private fun ButtonWords(text: String, note: String) =
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).shrinking(), horizontalAlignment = Alignment.CenterHorizontally) {
+        OneLine(text, shades.moon, Type.heading)
+        if (note.isNotEmpty()) OneLine(note, shades.moon, Type.small)
+    }
 
 /**
  * Switching off a whole morning should not happen by accident, so it takes a second's press. With a
  * screen reader a double tap is already deliberate, and is enough.
  */
 @Composable
-private fun HoldButton(text: String, note: String, paint: Paint, onDone: () -> Unit) {
+private fun HoldButton(text: String, note: String, onDone: () -> Unit) {
+    val moon = shades.moon
     val held = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    Column(
-        Modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(paint.text.copy(alpha = 0.12f))
+    Box(
+        Modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(moon.copy(alpha = 0.12f))
             .drawBehind {
-                drawRect(paint.text.copy(alpha = 0.22f), size = Size(size.width * held.value, size.height))
+                drawRect(moon.copy(alpha = 0.22f), size = Size(size.width * held.value, size.height))
             }
             .pointerInput(onDone) {
                 detectTapGestures(
@@ -330,11 +301,8 @@ private fun HoldButton(text: String, note: String, paint: Paint, onDone: () -> U
                 role = Role.Button
                 onClick { onDone(); true }
             },
-        Arrangement.Center, Alignment.CenterHorizontally,
-    ) {
-        Text(text, color = paint.text, style = Type.heading)
-        Text(note, color = paint.text, style = Type.small)
-    }
+        Alignment.Center,
+    ) { ButtonWords(text, note) }
 }
 
 /**
@@ -343,28 +311,26 @@ private fun HoldButton(text: String, note: String, paint: Paint, onDone: () -> U
  */
 @Composable
 private fun Stopped(rest: Stretch?, words: Wording, onUp: () -> Unit, onAgain: () -> Unit, onClose: () -> Unit) {
-    val paint = shades.unlit()
     WordsAndButtons(
-        Modifier.background(shades.night),
         words = {
             if (rest == null) {
-                Text("That was the last one", color = paint.text, style = LARGE)
+                Text("That was the last one", color = shades.moon, style = LARGE)
             } else {
-                Text("Next one at", color = paint.soft, style = Type.heading)
-                BigTime(words.digits(rest.first.at), paint.text, largest = 112)
+                Text("Next one at", color = shades.moonSoft, style = Type.heading)
+                BigTime(words.digits(rest.first.at), largest = 112)
                 val left = if (rest.count == 1) "It is the last one." else "${rest.count} left until ${words.clock(rest.last.at)}."
-                Text(left, color = paint.text, style = Type.heading)
+                Text(left, color = shades.moon, style = Type.heading)
             }
             Spacer(Modifier.height(STOP_HEIGHT / 2))
         },
         buttons = {
             Spacer(Modifier.height(STOP_HEIGHT))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuietButton("Close", paint, true, Modifier.weight(1f), onClick = onClose)
+                QuietButton("Close", Modifier.weight(1f), onClick = onClose)
                 if (rest == null) {
-                    QuietButton("Ring again", paint, true, Modifier.weight(1f), "In $AGAIN_MINUTES minutes", onAgain)
+                    QuietButton("Ring again", Modifier.weight(1f), "In $AGAIN_MINUTES minutes", onAgain)
                 } else {
-                    QuietButton("I'm up", paint, true, Modifier.weight(1f), onClick = onUp)
+                    QuietButton("I'm up", Modifier.weight(1f), onClick = onUp)
                 }
             }
         },
@@ -377,21 +343,19 @@ private fun Stopped(rest: Stretch?, words: Wording, onUp: () -> Unit, onAgain: (
  */
 @Composable
 private fun Question(rest: Stretch, words: Wording, onYes: () -> Unit, onNo: () -> Unit) {
-    val paint = shades.unlit()
     val one = rest.count == 1
     WordsAndButtons(
-        Modifier.background(shades.night),
         words = {
-            Text("Switch off ${words.others(rest)}?", color = paint.text, style = LARGE)
+            Text("Switch off ${words.others(rest)}?", color = shades.moon, style = LARGE)
             Spacer(Modifier.height(12.dp))
-            Text(words.times(rest), color = paint.soft, style = Type.heading)
+            Text(words.times(rest), color = shades.moonSoft, style = Type.heading)
         },
         buttons = {
-            HoldButton("Yes, I'm up", if (one) "Hold to switch it off" else "Hold to switch them off", paint, onYes)
+            HoldButton("Yes, I'm up", if (one) "Hold to switch it off" else "Hold to switch them off", onYes)
             Spacer(Modifier.height(GAP))
-            BigButton(if (one) "Keep it on" else "Keep them on", paint, true, onNo)
+            BigButton(if (one) "Keep it on" else "Keep them on", onNo)
             Box(Modifier.fillMaxWidth().height(UP_HEIGHT), Alignment.Center) {
-                Text(if (one) "Without an answer it stays on." else "Without an answer they stay on.", color = paint.soft, style = Type.strong)
+                OneLine(if (one) "Without an answer it stays on." else "Without an answer they stay on.", shades.moonSoft, Type.strong)
             }
         },
     )
@@ -401,10 +365,9 @@ private val LARGE = Type.title.copy(fontSize = 40.sp, lineHeight = 46.sp)
 
 @Composable
 private fun Farewell(title: String, note: String, onClose: () -> Unit) {
-    Column(
+    Words(
         Modifier.fillMaxSize().background(shades.night).clickable(onClickLabel = "Close", onClick = onClose)
-            .safeDrawingPadding().padding(24.dp),
-        Arrangement.Center,
+            .safeDrawingPadding().padding(EDGE),
     ) {
         Text(title, color = shades.moon, style = LARGE)
         if (note.isNotEmpty()) {

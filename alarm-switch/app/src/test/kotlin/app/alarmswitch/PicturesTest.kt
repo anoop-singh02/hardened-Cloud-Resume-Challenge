@@ -1,5 +1,9 @@
 package app.alarmswitch
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Path
 import android.util.SizeF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,16 +15,19 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.graphics.Insets
+import androidx.core.graphics.createBitmap
 import androidx.core.view.WindowInsetsCompat
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
@@ -32,18 +39,20 @@ import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.save
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.ring.RingScreen
-import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.EditScreen
 import app.alarmswitch.ui.HomeScreen
 import app.alarmswitch.ui.RecordScreen
 import app.alarmswitch.ui.SettingsScreen
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
+import app.alarmswitch.ui.WidgetsScreen
 import app.alarmswitch.ui.shades
+import app.alarmswitch.widget.Kind
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import kotlin.test.assertEquals
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,7 +91,7 @@ class PicturesTest {
     }
 
     private fun home(name: String, act: () -> Unit = {}) =
-        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}) }
+        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}, {}) }
 
     @Test
     fun `home, on`() {
@@ -102,6 +111,12 @@ class PicturesTest {
     fun `home, all of it`() {
         sunday.with(MORNING, swim)
         home("home-all")
+    }
+
+    @Test
+    fun `home, scrolled so far that the time is at the status bar`() {
+        sunday.with(MORNING, swim)
+        home("home-scrolled") { compose.onAllNodes(hasScrollAction()).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 330f) } }
     }
 
     /** Monday, a minute after the first alarm was stopped. */
@@ -185,54 +200,48 @@ class PicturesTest {
     @Config(qualifiers = "+h2300dp")
     fun `settings, all of it`() {
         sunday.with(MORNING)
-        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value) {} }
+        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value, {}, {}) }
     }
 
-    private fun ring(name: String, alarms: Int, loudness: Float, act: () -> Unit = {}) {
+    @Test
+    @Config(qualifiers = "+h1200dp")
+    fun `the widgets to choose from`() {
+        sunday.with(MORNING, swim)
+        screen("widgets-page") { WidgetsScreen(sunday.alarms, sunday.alarms.book.value) {} }
+    }
+
+    private fun ring(name: String, alarms: Int, act: () -> Unit = {}) {
         sunday.with(MORNING)
         repeat(alarms) { sunday.nextRing() }
-        screen(name, act = {
-            level(loudness)
-            act()
-        }) { RingScreen(onClose = {}) }
-    }
-
-    /** Sets how loud the alarm has got, which would take real seconds. */
-    @Suppress("UNCHECKED_CAST")
-    private fun level(loudness: Float) {
-        val field = RingService::class.java.getDeclaredField("loudness").apply { isAccessible = true }
-        (field.get(null) as MutableStateFlow<Float>).value = loudness
+        screen(name, act) { RingScreen(onClose = {}) }
     }
 
     @Test
-    fun `an alarm that has just begun`() = ring("ring-start", 1, 12f)
+    fun `the first alarm`() = ring("ring-first", 1)
 
     @Test
-    fun `an alarm half way up`() = ring("ring-half", 12, 57f)
+    fun `the last alarm`() = ring("ring-last", 25)
 
     @Test
-    fun `the last alarm`() = ring("ring-last", 25, 100f)
+    fun `after stopping one`() = ring("ring-stopped", 3) { compose.onNodeWithText("Stop").performClick() }
+
+    private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 
     @Test
-    fun `after stopping one`() = ring("ring-stopped", 3, 26f) { compose.onAllNodesWithText("Stop").onFirst().performClick() }
-
-    private fun sayImUp() = compose.onAllNodesWithText("I'm up").onFirst().performClick()
-
-    @Test
-    fun `asking about the rest`() = ring("ring-question", 3, 26f) { sayImUp() }
+    fun `asking about the rest`() = ring("ring-question", 3) { sayImUp() }
 
     @Test
     @Config(qualifiers = "w918dp-h411dp-land-420dpi")
-    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3, 26f) { sayImUp() }
+    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3) { sayImUp() }
 
     @Test
-    fun `asking about the last one`() = ring("ring-question-last", 24, 96f) { sayImUp() }
+    fun `asking about the last one`() = ring("ring-question-last", 24) { sayImUp() }
 
     @Test
-    fun `after switching off the rest`() = ring("ring-finished", 3, 26f) {
+    fun `after switching off the rest`() = ring("ring-finished", 3) {
         sayImUp()
         compose.mainClock.advanceTimeBy(500)
-        compose.onAllNodesWithText("Yes, I'm up").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(9, 6) }
     }
 
@@ -244,6 +253,28 @@ class PicturesTest {
             listOf(mint.night, mint.lit, mint.litStep, mint.ink, mint.inkSoft).map(Integer::toHexString),
             drawn.map { Integer.toHexString(sunday.app.getColor(it)) },
         )
+    }
+
+    /** For home screens that cannot ask the app for a picture. If this fails, copy the new ones to res/drawable-xxhdpi. */
+    @Test
+    fun `the pictures in the list of widgets are how they look`() {
+        sunday.with(MORNING)
+        val alike = mapOf(Kind.SUN to R.drawable.sun_preview, Kind.WEEK to R.drawable.week_preview).map { (kind, picture) ->
+            val size = kind.usualSize
+            val widget = sunday.widget(size, kind = kind).getChildAt(0)
+            val drawn = createBitmap(3 * size.width.toInt(), 3 * size.height.toInt())
+            Canvas(drawn).apply {
+                scale(drawn.width / widget.width.toFloat(), drawn.height / widget.height.toFloat())
+                val round = sunday.app.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
+                if (kind == Kind.WEEK) clipPath(Path().apply { addRoundRect(0f, 0f, widget.width.toFloat(), widget.height.toFloat(), round, round, Path.Direction.CW) })
+                widget.draw(this)
+            }
+            File("$PICTURES/${sunday.app.resources.getResourceEntryName(picture)}.webp").apply { parentFile!!.mkdirs() }
+                .outputStream().use { drawn.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, it) }
+            val shipped = BitmapFactory.decodeResource(sunday.app.resources, picture, BitmapFactory.Options().apply { inScaled = false })
+            shipped.width == drawn.width && shipped.height == drawn.height && difference(drawn, shipped) < 5
+        }
+        assertEquals(listOf(true, true), alike)
     }
 
     @Test
@@ -261,17 +292,18 @@ class PicturesTest {
             "strip" to SizeF(373f, 98f), "tall" to SizeF(373f, 196f), "small" to SizeF(224f, 98f),
             "square" to SizeF(149f, 196f), "tiny" to SizeF(75f, 98f),
         )
-        for ((state, book) in books) for ((shape, size) in sizes) {
-            sunday.alarms.change { _, _ -> book }
-            draw("widget-$shape-$state", size, null, now)
-        }
-        sunday.alarms.change { _, _ -> on }
-        for ((shape, size) in sizes) {
-            draw("widget-$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
-            draw("widget-$shape-under-way", size, null, june(8, 6, 36))
+        for (kind in Kind.entries) {
+            fun draw(name: String, size: SizeF, ringing: String?, at: Instant) =
+                sunday.widget(size, at, ringing, kind).captureRoboImage("$PICTURES/widget-${kind.name.lowercase()}-$name.png")
+            for ((state, book) in books) for ((shape, size) in sizes) {
+                sunday.alarms.change { _, _ -> book }
+                draw("$shape-$state", size, null, now)
+            }
+            sunday.alarms.change { _, _ -> on }
+            for ((shape, size) in sizes) {
+                draw("$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
+                draw("$shape-under-way", size, null, june(8, 6, 36))
+            }
         }
     }
-
-    private fun draw(name: String, size: SizeF, ringing: String?, now: java.time.Instant) =
-        sunday.widget(size, now, ringing).captureRoboImage("$PICTURES/$name.png")
 }

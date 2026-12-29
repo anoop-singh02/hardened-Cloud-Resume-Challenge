@@ -77,8 +77,8 @@ fun Book.toggleDay(date: LocalDate, now: Instant, zone: ZoneId): Book {
     return when (day(date, now, zone).state) {
         DayState.DONE -> this
         DayState.NONE -> {
-            val main = mainSet() ?: return this
-            backBy(date).copy(extras = extras + RunKey(main.id, date))
+            val first = day(date, now, zone).first ?: return this
+            backBy(date).copy(extras = extras + first.run)
         }
         DayState.OFF -> backBy(date).copy(skips = skips.filterNot { it.run in runs })
         DayState.RINGS -> {
@@ -87,6 +87,13 @@ fun Book.toggleDay(date: LocalDate, now: Instant, zone: ZoneId): Book {
             copy(extras = extras - added).skip(ringing - added, now)
         }
     }
+}
+
+/** Like [toggleDay], for a tap that says which way to go. */
+fun Book.switchDay(date: LocalDate, on: Boolean, now: Instant, zone: ZoneId): Book {
+    val rings = day(date, now, zone).state == DayState.RINGS
+    // The home screen may still show a day that is over.
+    return if (rings == on || date < now.atZone(zone).toLocalDate()) this else toggleDay(date, now, zone)
 }
 
 /** If everything is paused past [date], brings it all back from that date. */

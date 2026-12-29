@@ -1,20 +1,27 @@
 package app.alarmswitch
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.app.Notification
 import android.content.Intent
+import android.graphics.Color
 import android.os.Looper
 import android.os.Process
+import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.OffMeans
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.finish
+import app.alarmswitch.core.lastMorning
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.MainActivity
 import java.io.File
+import java.time.DayOfWeek
 import java.time.Duration
+import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -160,6 +167,37 @@ class AlarmsTest {
     }
 
     @Test
+    fun `three hours every day, with one alarm left out, ring to the end whatever is touched`() {
+        night.with(AlarmSet(id = 0, start = 6 * 60, end = 9 * 60, every = 5, days = DayOfWeek.entries.toSet(), leftOut = setOf(8 * 60)))
+        fun today() = tap(night.app, TapReceiver.DAY_OFF, Where.WIDGET, LocalDate.ofInstant(Time.now(), NEW_YORK)).send().also { night.settle() }
+        val ways = listOf(
+            { night.tap(TapReceiver.STOP) },
+            { repeat(3) { night.tap(TapReceiver.STOP) } },
+            { repeat(3) { flip(false) } },
+            { repeat(3) { today() } },
+            { repeat(3) { flip(false); today(); night.at(Time.now().plusSeconds(20)) } },
+            { },
+        )
+        for (day in 8..14) {
+            val expected = (0..36).map { june(day, 6).plusSeconds(300L * it) } - june(day, 8)
+            val rang = expected.indices.map { i ->
+                night.nextRing().also {
+                    // From the last alarm on, the switch means the next day.
+                    if (i == expected.lastIndex) night.tap(TapReceiver.STOP) else ways[if (day == 14) i % ways.size else day - 8]()
+                }
+            }
+            assertEquals(expected, rang)
+            assertEquals("36 alarms rang, 6:00 to 9:00 AM.", night.alarms.diary.events.value.lastMorning(night.app.wording(), NEW_YORK)?.text)
+        }
+
+        // Only this ends a morning early, and only that one.
+        repeat(4) { night.nextRing() }
+        night.alarms.finish(Where.ALARM_SCREEN)
+        night.settle()
+        assertEquals(june(16, 6), night.rings().first())
+    }
+
+    @Test
     fun `I'm up in a notification asks before it switches anything off`() {
         night.with(MORNING)
         night.nextRing()
@@ -293,7 +331,7 @@ class AlarmsTest {
         night.tap(TapReceiver.STOP)
         assertEquals(june(8, 6, 5), night.nextRing())
         val failures = night.record().filter { "failed" in it }
-        assertEquals(listOf("6:00:00 AM  Something in the app failed. Drawing the widget: java.lang.IllegalStateException: No paper"), failures.map { it.substringBefore(" at ") })
+        assertEquals(listOf("6:00:00 AM  Something in the app failed. Drawing the widgets: java.lang.IllegalStateException: No paper"), failures.map { it.substringBefore(" at ") })
     }
 
     @Test
@@ -376,6 +414,31 @@ class AlarmsTest {
         assertEquals("Stopped", night.notice("6:00 AM alarm")!!.extras.getCharSequence(Notification.EXTRA_TEXT))
         night.settle()
         assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
+    }
+
+    /** How much light a screen gives off, as a share of what it would if all of it were white. */
+    private fun light(screen: Activity): Double {
+        val picture = (screen.window.decorView as ViewGroup).picture()
+        val dots = IntArray(picture.width * picture.height)
+        picture.getPixels(dots, 0, picture.width, 0, 0, picture.width, picture.height)
+        return dots.map { Color.luminance(it).toDouble() }.average()
+    }
+
+    // On 29 December 2026 every alarm rang, but the screen was too bright for somebody just awake.
+
+    @Test
+    fun `however loud it gets, the alarm screen stays dark and leaves the brightness to the phone`() {
+        night.with(MORNING)
+        repeat(25) { night.nextRing() }
+        Robolectric.buildActivity(RingActivity::class.java).setup().use {
+            repeat(3) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+                night.settle()
+            }
+            val light = light(it.get())
+            assertTrue(light in 0.02..0.1, "It gives off $light")
+            assertEquals(BRIGHTNESS_OVERRIDE_NONE, it.get().window.attributes.screenBrightness)
+        }
     }
 
     @Test

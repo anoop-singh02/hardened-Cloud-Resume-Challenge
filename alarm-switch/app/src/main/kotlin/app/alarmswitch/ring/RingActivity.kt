@@ -23,6 +23,9 @@ import app.alarmswitch.ui.SwitchTheme
 /**
  * The alarm screen. Android opens it over the lock screen and turns the display on for it. "I'm up"
  * outside the app opens it too, because it asks before it switches anything off.
+ *
+ * It is dark and leaves the brightness to the phone, because it is the first thing that somebody
+ * sees who has just been asleep.
  */
 class RingActivity : ComponentActivity() {
     private var asked by mutableStateOf<Asked?>(null)
@@ -37,7 +40,7 @@ class RingActivity : ComponentActivity() {
         setContent {
             // A sleepy swipe must not hide the Stop button.
             BackHandler {}
-            SwitchTheme(shades) { RingScreen(asked, onClose = ::finish, onLevel = ::brighten) }
+            SwitchTheme(shades) { RingScreen(asked, onClose = ::finish) }
         }
     }
 
@@ -51,17 +54,6 @@ class RingActivity : ComponentActivity() {
         val where = Where.valueOf(intent.identifier!!)
         RingService.stop(where)
         asked = Asked(where)
-    }
-
-    /** The screen brightens along with the sound, like a lamp being turned up. Null hands it back. */
-    private fun brighten(level: Float?) {
-        window.attributes = window.attributes.apply {
-            screenBrightness = if (level == null) {
-                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            } else {
-                0.05f + 0.75f * level / 100
-            }
-        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when (keyCode) {

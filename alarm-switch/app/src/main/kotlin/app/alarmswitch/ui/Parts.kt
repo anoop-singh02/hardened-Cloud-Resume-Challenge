@@ -27,6 +27,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -49,10 +51,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -161,6 +165,13 @@ fun LampSwitch(
     }
 }
 
+/** Words that stay on one line. Where there is not enough room, the letters become smaller, so nothing is cut off. */
+@Composable
+fun OneLine(text: String, colour: Color, style: TextStyle, modifier: Modifier = Modifier) = BasicText(
+    text, modifier, style.copy(color = colour), maxLines = 1,
+    autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+)
+
 /** A pill with a word in it. Quiet unless [strong]. */
 @Composable
 fun PillButton(
@@ -220,11 +231,10 @@ fun <T> Choice(
                     .selectable(selected, role = Role.RadioButton) { onPick(option) }
                     .semantics { contentDescription = describe(option) },
             ) {
-                Text(
-                    label(option), Modifier.clearAndSetSemantics {},
-                    color = if (selected) shades.ink else shades.moon,
-                    style = Type.strong.copy(fontSize = Type.body.fontSize),
-                    textAlign = TextAlign.Center, maxLines = 1,
+                OneLine(
+                    label(option), if (selected) shades.ink else shades.moon,
+                    Type.strong.copy(fontSize = Type.body.fontSize),
+                    Modifier.padding(horizontal = 4.dp).clearAndSetSemantics {},
                 )
             }
         }

@@ -64,18 +64,21 @@ jobs:
 
   # An update installs itself on a phone that has to ring in the morning, so every version is used
   # on a real Android first: set, switched, restarted, rung all morning, touched by sleepy fingers
-  # and updated.
+  # and updated, also from the version that phones have now.
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, morning, sleep]
+        part: [day, touches, widgets, update, morning, sleep]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The version that phones have now is somewhere in there.
+          fetch-depth: ${{ matrix.part == 'update' && '0' || '1' }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -86,11 +89,23 @@ jobs:
             alarm-switch/gradle/wrapper/gradle-wrapper.properties
       - name: Build this version, and a newer one for it to find
         run: |
-          ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
-          mv app/build/publication "$RUNNER_TEMP/this"
+          build() {
+            ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
+            mv app/build/publication "$RUNNER_TEMP/$1"
+          }
+          if [ ${{ matrix.part }} = update ]; then
+            name=$(sed -n 's/^## //p' CHANGES.md | head -1)
+            for commit in $(git log --format=%H -- published/latest.json); do
+              [ "$(git show $commit:./published/latest.json | jq -r .name)" = "$name" ] || break
+            done
+            git worktree add "$RUNNER_TEMP/before" $commit
+            (cd "$RUNNER_TEMP/before/alarm-switch" && build this)
+          else
+            build this
+          fi
+          cat "$RUNNER_TEMP/this/latest.json"
           printf '# Changes\n\n## 99.0\n\nA newer version.\n' > CHANGES.md
-          ./gradlew :app:publication -Pupdates=http://10.0.2.2:8123/
-          mv app/build/publication "$RUNNER_TEMP/next"
+          build next
           git checkout CHANGES.md
       - name: Start a phone
         run: |

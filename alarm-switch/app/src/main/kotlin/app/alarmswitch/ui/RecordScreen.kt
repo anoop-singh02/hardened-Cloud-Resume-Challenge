@@ -30,6 +30,7 @@ import app.alarmswitch.R
 import app.alarmswitch.core.Line
 import app.alarmswitch.core.days
 import app.alarmswitch.core.lines
+import app.alarmswitch.widget.Rehearsal
 import app.alarmswitch.wording
 import java.time.ZoneId
 
@@ -46,9 +47,9 @@ internal fun RecordScreen(alarms: Alarms, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
         Row(Modifier.padding(start = 8.dp, end = 20.dp).height(64.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(R.drawable.ic_back, "Back", onClose)
-            Text("What happened", Modifier.padding(start = 4.dp).weight(1f), color = shades.moon, style = Type.heading)
+            OneLine("What happened", shades.moon, Type.heading, Modifier.padding(horizontal = 4.dp).weight(1f))
             PillButton("Share", {
-                val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, letter(days))
+                val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, letter(days, alarms.memory.rehearsal))
                 context.open(Intent.createChooser(text, null))
             })
         }
@@ -71,14 +72,15 @@ internal fun RecordScreen(alarms: Alarms, onClose: () -> Unit) {
 @Composable
 private fun Entry(line: Line) {
     Row {
-        Text(line.time, Modifier.width(96.dp).alignByBaseline(), color = shades.moonSoft, style = Type.small)
+        OneLine(line.time, shades.moonSoft, Type.small, Modifier.width(96.dp).padding(end = 8.dp).alignByBaseline())
         Text(line.text, Modifier.weight(1f).alignByBaseline(), color = if (line.bad) shades.lit else shades.moon, style = Type.body)
     }
 }
 
 /** The last days as plain text, with what else one needs to know to make sense of them. */
-private fun letter(days: List<Pair<String, List<Line>>>): String = buildString {
-    append("Alarm Switch ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+private fun letter(days: List<Pair<String, List<Line>>>, films: Rehearsal?): String = buildString {
+    append("Alarm Switch ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, Android ${Build.VERSION.RELEASE} ${Build.ID}")
+    if (films != null) append("\nWidgets: ${films.wrong ?: "can move"}")
     for ((day, lines) in days.take(7)) {
         append("\n\n$day")
         lines.forEach { append("\n${it.time}  ${it.text}") }

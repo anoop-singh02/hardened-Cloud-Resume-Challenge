@@ -1,0 +1,135 @@
+package app.alarmswitch
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher.Companion.keyIsDefined
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import app.alarmswitch.ring.RingScreen
+import app.alarmswitch.ui.Shades
+import app.alarmswitch.ui.SwitchTheme
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Every text on the screen that is cut off, broken in the middle of a word, or shares its place with another one. */
+fun ComposeTestRule.unreadable(): List<String> {
+    waitForIdle()
+    val texts = onAllNodes(keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
+        mutableListOf<TextLayoutResult>().takeIf(node.config[SemanticsActions.GetTextLayoutResult].action!!)?.let { node to it.single() }
+    }
+    fun window(node: SemanticsNode) = generateSequence(node) { it.parent }.last().id
+    return texts.filter { (node, text) ->
+        val words = text.layoutInput.text.text
+        val broken = (0 until text.lineCount - 1).map(text::getLineEnd).any { words[it - 1].isLetterOrDigit() && words[it].isLetterOrDigit() }
+        val lines = 0 until text.lineCount
+        val fits = !text.multiParagraph.didExceedMaxLines && lines.all { text.getLineRight(it) - text.getLineLeft(it) <= node.size.width + 2 } &&
+            text.getLineBottom(lines.last) <= node.size.height + 2
+        val place = node.boundsInRoot.deflate(2f)
+        broken || !fits || texts.any { (other) -> other.id != node.id && window(other) == window(node) && other.boundsInRoot.overlaps(place) }
+    }.map { (_, text) -> text.layoutInput.text.text }
+}
+
+/** A morning on the alarm screen with the largest letters, on phones of every shape. What their bars take up is left out. */
+@RunWith(RobolectricTestRunner::class)
+class RingScreenTest {
+    @get:Rule(order = 0) val sunday = Night(june(7, 21, 10))
+
+    @get:Rule(order = 1) val compose = createComposeRule()
+
+    private fun button(text: String) = compose.onNodeWithText(text)
+
+    private fun placeOf(text: String): Rect = button(text).fetchSemanticsNode().boundsInRoot
+
+    /** Give or take what rounding does. */
+    private fun assertSamePlace(expected: Rect, actual: Rect) {
+        val apart = maxOf((expected.topLeft - actual.topLeft).getDistance(), (expected.bottomRight - actual.bottomRight).getDistance())
+        assertTrue(apart < 3, "$actual is not where $expected was")
+    }
+
+    /** The screen that has this button or says this. Everything on it can be seen at once, because nobody looks for more half asleep. */
+    private fun look(text: String) {
+        button(text).assertExists()
+        assertEquals(emptyList(), compose.unreadable(), "the screen with \"$text\"")
+        val screen = compose.onRoot().fetchSemanticsNode().size.height
+        for (node in compose.onAllNodes(keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val place = node.layoutInfo.coordinates.let { it.findRootCoordinates().localBoundingBoxOf(it, clipBounds = false) }
+            assertTrue(place.top >= 0 && place.bottom <= screen, "${node.config[SemanticsProperties.Text]} is off the screen with \"$text\": $place")
+        }
+    }
+
+    private fun aMorning() {
+        RuntimeEnvironment.setFontScale(2f)
+        // The longest name there can be.
+        sunday.with(MORNING.copy(name = "The early shift at the hospital downtown"))
+        compose.setContent { SwitchTheme(Shades(sunday.alarms.palette())) { RingScreen(onClose = {}) } }
+
+        sunday.nextRing()
+        look("Next one at 6:05 AM, 24 left.")
+        val stop = placeOf("Stop")
+        val up = placeOf("I'm up")
+        button("I'm up").performClick()
+        look("Without an answer they stay on.")
+        assertSamePlace(stop, placeOf("Keep them on"))
+        assertFalse(placeOf("Yes, I'm up").overlaps(stop), "Yes is not where Stop was")
+        assertFalse(placeOf("Yes, I'm up").overlaps(up), "Yes is not where I'm up was")
+        button("Keep them on").performClick()
+        look("They stay on")
+
+        sunday.nextRing()
+        button("Stop").performClick()
+        look("23 left until 8:00 AM.")
+        assertFalse(placeOf("Close").overlaps(stop), "Close is not where Stop was")
+        assertFalse(placeOf("I'm up").overlaps(stop), "I'm up is not where Stop was")
+
+        repeat(22) { sunday.nextRing() }
+        look("One more at 8:00 AM.")
+        button("I'm up").performClick()
+        look("Without an answer it stays on.")
+        assertSamePlace(stop, placeOf("Keep it on"))
+
+        sunday.nextRing()
+        look("Nothing else is set after this one.")
+        button("Stop").performClick()
+        look("That was the last one")
+        button("Ring again").performClick()
+        look("Rings again in 5 minutes")
+        compose.waitUntil { sunday.rings().first() == june(8, 8, 5) }
+
+        repeat(2) { sunday.nextRing() }
+        button("I'm up").performClick()
+        button("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil { sunday.rings().first() == june(10, 6) }
+        look("The rest are off")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h838dp")
+    fun `nothing is cut off on an upright phone`() = aMorning()
+
+    @Test
+    @Config(qualifiers = "w320dp-h638dp")
+    fun `nor if everything on it is as large as it can be`() = aMorning()
+
+    @Test
+    @Config(qualifiers = "w866dp-h387dp-land")
+    fun `nor if it lies on its side`() = aMorning()
+
+    @Test
+    @Config(qualifiers = "w662dp-h296dp-land")
+    fun `nor with both`() = aMorning()
+}

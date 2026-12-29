@@ -1,6 +1,6 @@
 package app.alarmswitch.ui
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,7 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,9 +50,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -77,6 +84,7 @@ import app.alarmswitch.core.Why
 import app.alarmswitch.core.Wording
 import app.alarmswitch.core.face
 import app.alarmswitch.core.isOn
+import app.alarmswitch.core.isUnderWay
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.lastMorning
 import app.alarmswitch.core.pauseUntil
@@ -86,15 +94,23 @@ import app.alarmswitch.core.underWay
 import app.alarmswitch.core.week
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
-import app.alarmswitch.widget.SwitchWidget
+import app.alarmswitch.widget.Widgets
 import app.alarmswitch.wording
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.min
 
 @Composable
-internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSettings: () -> Unit, onRecord: () -> Unit) {
+internal fun HomeScreen(
+    alarms: Alarms,
+    book: Book,
+    onEdit: (Int?) -> Unit,
+    onSettings: () -> Unit,
+    onRecord: () -> Unit,
+    onWidgets: () -> Unit,
+) {
     val now = rememberNow()
     val zone = ZoneId.systemDefault()
     val today = now.atZone(zone).toLocalDate()
@@ -123,6 +139,7 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSe
                 onKeepOff = { alarms.later { change { at, _ -> keepOff(at) } } },
                 onChooseDate = { choosingDate = true },
                 onSettings = onSettings,
+                scrolled = { scroll.value },
                 modifier = Modifier.onSizeChanged { panelHeight = it.height },
             )
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -132,10 +149,10 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSe
                         Prompt(R.drawable.ic_warning, "Not every alarm rang", text, "See what happened", strong = true, onAction = onRecord)
                     }
                 }
-                Setup(alarms)
+                Setup(alarms, onWidgets)
                 Week(week, today, words) { day ->
                     val toggle: Alarms.() -> Unit = { change { at, z -> toggleDay(day.date, at, z) } }
-                    if (day.date == today && day.state == DayState.RINGS) silence(toggle) else alarms.later(toggle)
+                    if (book.isUnderWay(day.date, now, zone)) asking = toggle else alarms.later(toggle)
                 }
                 PillButton(
                     "Switch off until a date", { choosingDate = true }, Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -176,12 +193,29 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int?) -> Unit, onSe
     }
 }
 
-/** The status bar sits on the lit panel, where white icons would vanish. */
+/** The status bar sits on the lit panel, where white icons would vanish. On every other page dark ones would. */
 @Composable
 private fun DarkStatusIcons(dark: Boolean) {
     val view = LocalView.current
-    val window = (LocalContext.current as? Activity)?.window ?: return
-    SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = dark }
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, view, dark) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.isAppearanceLightStatusBars = dark
+        onDispose { bars.isAppearanceLightStatusBars = false }
+    }
+}
+
+/** Lets go of whatever scrolls up to the status bar, so the big time does not get mixed up with the small one there. */
+@Composable
+private fun Modifier.fadesUnderStatusBar(scrolled: () -> Int): Modifier {
+    val bar = WindowInsets.statusBars.getTop(LocalDensity.current)
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val by = scrolled().toFloat()
+        // Nothing fades as long as nothing has moved.
+        val soft = min(by, 20.dp.toPx())
+        if (by > 0) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), by + bar, by + bar + soft), blendMode = BlendMode.DstIn)
+    }
 }
 
 /** The widget, grown to half a screen: same words, same staircase, same switch. */
@@ -192,6 +226,7 @@ private fun SwitchPanel(
     onKeepOff: () -> Unit,
     onChooseDate: () -> Unit,
     onSettings: () -> Unit,
+    scrolled: () -> Int,
     modifier: Modifier = Modifier,
 ) {
     val change = tween<Color>(420)
@@ -203,7 +238,7 @@ private fun SwitchPanel(
 
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 40.dp, bottomEnd = 40.dp)).background(ground)) {
         Staircase(face.steps, step, Modifier.matchParentSize(), reach = 0.52f)
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 24.dp, top = 8.dp, end = 12.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().fadesUnderStatusBar(scrolled).statusBarsPadding().padding(start = 24.dp, top = 8.dp, end = 12.dp, bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (face.digits.isEmpty()) "" else face.day, Modifier.weight(1f), color = soft, style = Type.heading)
                 RoundButton(R.drawable.ic_settings, "Settings", onSettings, tint = soft)
@@ -247,10 +282,10 @@ private fun SwitchPanel(
 
 /** What still has to be done on this phone. Gone once it is done. */
 @Composable
-private fun Setup(alarms: Alarms) {
+private fun Setup(alarms: Alarms, onWidgets: () -> Unit) {
     val context = LocalContext.current
     val problems = rememberOnReturn { problems() }
-    val placed = rememberOnReturn { SwitchWidget.isPlaced(this) }
+    val placed = rememberOnReturn { Widgets.arePlaced(this) }
     val updates = Updates.of(context)
     val mayUpdate = rememberOnReturn { updates.allowed }
     val update by updates.progress.collectAsStateWithLifecycle()
@@ -282,8 +317,17 @@ private fun Setup(alarms: Alarms) {
         if (!placed) {
             Prompt(
                 R.drawable.ic_widgets, "Put the switch on your home screen",
-                "Then one tap turns everything on or off, without opening the app.", "Add widget",
-            ) { SwitchWidget.offer(context) }
+                "Then one tap turns everything on or off, without opening the app.", "Choose a widget",
+            ) { onWidgets() }
+        } else if (WIDGETS !in settled) {
+            Prompt(
+                R.drawable.ic_widgets, if (remember { Widgets.canMove(context) }) "New widgets that move" else "New widgets",
+                "A sun with a ray for every alarm, and the next seven days to tap on and off.",
+                "See them", second = "Not now", onSecond = { settle(WIDGETS) },
+            ) {
+                settle(WIDGETS)
+                onWidgets()
+            }
         }
         if (!mayUpdate && UPDATES !in settled) {
             Prompt(
@@ -297,6 +341,7 @@ private fun Setup(alarms: Alarms) {
 
 private const val OLD_ALARMS = "old alarms"
 private const val UPDATES = "updates"
+private const val WIDGETS = "widgets"
 
 @Composable
 private fun Prompt(
@@ -315,7 +360,7 @@ private fun Prompt(
             Column {
                 Text(title, color = shades.moon, style = Type.strong)
                 Text(text, Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
-                Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                     PillButton(action, onAction, strong = strong)
                     if (second != null) PillButton(second, onSecond, colour = Color.Transparent)
                 }
@@ -353,27 +398,21 @@ private fun DayWindow(day: DayLook, isToday: Boolean, words: Wording, modifier: 
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
-            .toggleable(rings, enabled = day.state != DayState.DONE, role = Role.Switch) { onTap() }
+            .toggleable(rings, enabled = day.state != DayState.DONE && first != null, role = Role.Switch) { onTap() }
             .semantics { contentDescription = spoken },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val label = if (isToday) "Today" else words.shortDay(day.date)
-        Text(
-            label, Modifier.padding(bottom = 6.dp).clearAndSetSemantics {},
-            color = if (rings) shades.moon else shades.moonSoft, style = Type.small, maxLines = 1,
-        )
+        OneLine(label, if (rings) shades.moon else shades.moonSoft, Type.small, Modifier.padding(bottom = 6.dp).clearAndSetSemantics {})
         Box(
             Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(fill)
-                .border(1.5.dp, frame, RoundedCornerShape(18.dp)).clearAndSetSemantics {},
+                .border(1.5.dp, frame, RoundedCornerShape(18.dp)).padding(horizontal = 3.dp).clearAndSetSemantics {},
             Alignment.Center,
         ) {
             when (day.state) {
-                DayState.RINGS -> Text(first!!, color = shades.ink, style = Type.strong.copy(fontSize = 14.sp), maxLines = 1)
-                DayState.OFF -> Text(
-                    first!!, color = shades.moonSoft, maxLines = 1,
-                    style = Type.small.copy(textDecoration = TextDecoration.LineThrough),
-                )
-                DayState.NONE -> Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = shades.offDim)
+                DayState.RINGS -> OneLine(first!!, shades.ink, Type.strong.copy(fontSize = 14.sp))
+                DayState.OFF -> OneLine(first!!, shades.moonSoft, Type.small.copy(textDecoration = TextDecoration.LineThrough))
+                DayState.NONE -> if (first != null) Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = shades.offDim)
                 DayState.DONE -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = shades.offDim)
             }
         }
@@ -453,6 +492,8 @@ private fun ChooseReturn(today: LocalDate, onPick: (LocalDate) -> Unit, onClose:
     ) {
         DatePicker(
             state,
+            // On a phone that lies on its side, a month is higher than the screen.
+            Modifier.verticalScroll(rememberScrollState()),
             title = {
                 Text(
                     "First day your alarms should ring again", Modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp),
