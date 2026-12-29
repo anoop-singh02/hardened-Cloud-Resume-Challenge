@@ -77,7 +77,7 @@ class Night(private val start: Instant) : ExternalResource() {
     }
 
     override fun after() {
-        service?.destroy()
+        destroyService()
         Time.clock = Clock.systemUTC()
         // Each test starts the app once more, and only the last one should notice a crash.
         Thread.setDefaultUncaughtExceptionHandler(null)
@@ -146,8 +146,7 @@ class Night(private val start: Instant) : ExternalResource() {
             running.get().onStartCommand(intent, 0, ++starts)
         }
         main.idle()
-        Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().filter { it.name == "ringer" }
-            .forEach { shadowOf(it.looper).idle() }
+        if (service != null) ringers().forEach { shadowOf(it.looper).idle() }
         // An alarm that is over is gone after a second.
         if (RingService.ringing.value == null) main.idleFor(Duration.ofSeconds(1))
         endService()
@@ -157,9 +156,18 @@ class Night(private val start: Instant) : ExternalResource() {
     /** Android takes a service down soon after it has asked for that itself. */
     private fun endService() {
         if (service?.let { shadowOf(it.get()).isStoppedBySelf } != true) return
-        service!!.destroy()
-        service = null
+        destroyService()
     }
+
+    private fun destroyService() {
+        service?.destroy()
+        service = null
+        // They still have to go quiet, and to put the volume back.
+        ringers().forEach { it.join(10_000) }
+    }
+
+    /** The threads that make the noise. */
+    private fun ringers() = Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().filter { it.name == "ringer" }
 
     /** The phone starts again and is up at [time]. Android has forgotten every alarm by then. */
     fun restart(time: Instant) {

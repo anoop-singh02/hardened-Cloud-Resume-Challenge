@@ -806,7 +806,9 @@ def crash(monday):
     print("    It shows as", "the alarm screen" if "RingActivity" in on_top() else "a notification over the home screen", flush=True)
     shot("2-after-a-crash")
     touch(middle(stop))
-    # At once, while Android still shows the notification.
+    # As soon as a person can, while Android still shows the notification. It takes a third of a second to
+    # hear that the alarm is over.
+    time.sleep(1)
     go_to_sleep()
     until_silence()
     first_ring(monday + 900, "it can be stopped, the display stays off, the volume is as it was, and 6:15 is next")
