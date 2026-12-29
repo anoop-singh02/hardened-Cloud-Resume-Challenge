@@ -1,0 +1,417 @@
+package app.alarmswitch
+
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
+import android.os.Bundle
+import android.os.Parcel
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.SizeF
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.RemoteViews
+import androidx.activity.ComponentActivity
+import app.alarmswitch.core.Colour
+import app.alarmswitch.core.DayState
+import app.alarmswitch.core.Where
+import app.alarmswitch.core.week
+import app.alarmswitch.ring.RingActivity
+import app.alarmswitch.widget.Kind
+import app.alarmswitch.widget.Widgets
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.util.ReflectionHelpers
+
+/** What happens on the home screen: when its widgets move, when they had better not, and what a tap does. */
+@RunWith(RobolectricTestRunner::class)
+class WidgetsTest {
+    @get:Rule val night = Night(june(7, 21, 10))
+
+    private val screen by lazy { Robolectric.buildActivity(ComponentActivity::class.java).setup().get() }
+    private val placed = mutableMapOf<Int, Placed>()
+
+    /** A widget on a home screen, which gets its pictures the way it does from Android and uses the same views again. */
+    private inner class Placed(kind: Kind, sizes: List<SizeF>) {
+        private val manager = AppWidgetManager.getInstance(night.app)
+        val id = shadowOf(manager).createWidget(kind.provider, R.layout.widget_loading)
+        val view = AppWidgetHostView(screen)
+        var pictures = 0
+
+        init {
+            placed[id] = this
+            val receiver = night.app.packageManager.getReceiverInfo(ComponentName(night.app, kind.provider), 0)
+            view.setAppWidget(id, AppWidgetProviderInfo().also { ReflectionHelpers.setField(it, "providerInfo", receiver) })
+            view.setPadding(0, 0, 0, 0)
+            screen.addContentView(view, FrameLayout.LayoutParams(0, 0))
+            show(sizes[0])
+            tell(sizes)
+            kind.provider.getDeclaredConstructor().newInstance().onUpdate(night.app, manager, intArrayOf(id))
+        }
+
+        fun tell(sizes: List<SizeF>) = manager.updateAppWidgetOptions(
+            id, Bundle().apply { putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, ArrayList(sizes)) },
+        )
+
+        fun show(size: SizeF) {
+            fun pixels(dp: Float) = (dp * screen.resources.displayMetrics.density).roundToInt()
+            view.layoutParams = FrameLayout.LayoutParams(pixels(size.width), pixels(size.height))
+            ShadowLooper.idleMainLooper()
+        }
+
+        fun draw(views: RemoteViews) {
+            pictures++
+            view.updateAppWidget(views)
+            ShadowLooper.idleMainLooper()
+        }
+
+        val moves: Boolean get() = view.findViewById<ViewGroup>(R.id.film).childCount > 0
+
+        fun picture(): Bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+
+        fun tap(find: View.() -> View = { findViewById(R.id.flip) }) {
+            assertTrue(view.find().performClick())
+            night.settle()
+        }
+    }
+
+    private fun place(kind: Kind, vararg sizes: SizeF = arrayOf(kind.usualSize)) = Placed(kind, sizes.toList())
+
+    private fun RemoteViews.sent(): RemoteViews {
+        val parcel = Parcel.obtain()
+        writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        return RemoteViews.CREATOR.createFromParcel(parcel)
+    }
+
+    @Before
+    fun setUp() {
+        PhoneWidgets.shows = { id, views -> placed[id]?.draw(views.sent()) }
+        night.with(MORNING)
+    }
+
+    private fun pass(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
+
+    private fun switch(on: Boolean) = night.tap(if (on) TapReceiver.SWITCH_ON else TapReceiver.SWITCH_OFF)
+
+    @Test
+    fun `every kind moves when the alarms are switched, and then stands still`() {
+        val all = Kind.entries.map { place(it) }
+        assertTrue(all.none { it.moves })
+        for (on in listOf(false, true, false)) {
+            switch(on)
+            assertTrue(all.all { it.moves })
+            pass(3000)
+            assertTrue(all.none { it.moves })
+        }
+    }
+
+    @Test
+    fun `the picture that stays is the one the film ended with`() {
+        for (widget in Kind.entries.map { place(it) }) {
+            switch(false)
+            repeat(60) { pass(16); widget.picture() }
+            val end = widget.picture()
+            assertTrue(widget.moves)
+            pass(3000)
+            assertFalse(widget.moves)
+            assertTrue(difference(end, widget.picture()) < 13)
+            switch(true)
+            pass(3000)
+        }
+    }
+
+    @Test
+    fun `a film that is over does not go on asking to be drawn`() {
+        for (widget in Kind.entries.map { place(it) }) {
+            switch(false)
+            fun View.all(): List<View> = listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
+            val views = widget.view.findViewById<View>(R.id.film).all()
+            fun frames(millis: Int) = (0 until millis step 16).count {
+                views.forEach { shadowOf(it).clearWasInvalidated() }
+                pass(16)
+                widget.picture()
+                views.any { shadowOf(it).wasInvalidated() }
+            }
+            assertTrue(frames(480) > 0)
+            frames(480)
+            assertEquals(0, frames(640))
+            pass(3000)
+            switch(true)
+            pass(3000)
+        }
+    }
+
+    @Test
+    fun `calls that change nothing do not cut a film off`() {
+        val widget = place(Kind.SUN)
+        switch(false)
+        val pictures = widget.pictures
+        repeat(3) { night.alarms.sync() }
+        assertTrue(widget.moves)
+        assertEquals(pictures, widget.pictures)
+    }
+
+    @Test
+    fun `a change of mind plays the next film`() {
+        val widget = place(Kind.SUN)
+        switch(false)
+        val pictures = widget.pictures
+        switch(true)
+        assertTrue(widget.moves)
+        assertEquals(pictures + 1, widget.pictures)
+        pass(3000)
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `the end of one film does not cut off the next`() {
+        val widget = place(Kind.SUN)
+        switch(false)
+        pass(2000)
+        switch(true)
+        val pictures = widget.pictures
+        pass(1500)
+        assertTrue(widget.moves)
+        assertEquals(pictures, widget.pictures)
+        pass(1500)
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `a film can be made on any thread`() {
+        val all = Kind.entries.map { place(it) }
+        val views = mutableListOf<Pair<Int, RemoteViews>>()
+        PhoneWidgets.shows = { id, picture -> views += id to picture.sent() }
+        thread { night.alarms.switch(false) }.join()
+        views.forEach { (id, picture) -> placed[id]!!.draw(picture) }
+        assertTrue(all.all { it.moves })
+        assertTrue(night.record().none { "failed" in it })
+    }
+
+    @Test
+    fun `if the home screen is gone when a film ends, the app goes on`() {
+        place(Kind.SUN)
+        switch(false)
+        PhoneWidgets.broken = true
+        pass(3000)
+        assertEquals("Something in the app failed. Drawing the widgets: java.lang.IllegalStateException: No paper", night.record().last().substringAfter("  ").substringBefore(" at "))
+    }
+
+    @Test
+    fun `the list of widgets gets pictures of them after an update`() {
+        val manager = AppWidgetManager.getInstance(night.app)
+        fun pictures() = Kind.entries.map {
+            manager.getWidgetPreview(ComponentName(night.app, it.provider), null, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
+        }
+        assertEquals(listOf(null, null, null), pictures())
+        night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
+        pictures().forEach { assertNotNull(it?.sent()?.apply(night.app, null)) }
+    }
+
+    @Test
+    fun `it knows how it looked although the app has been started anew`() {
+        val widget = place(Kind.WEEK)
+        night.startApp()
+        forgetFilms()
+        switch(false)
+        assertTrue(widget.moves)
+    }
+
+    private fun forgetFilms() = ReflectionHelpers.setField(Widgets, "playing", null)
+
+    @Test
+    fun `a widget that shows nothing new stands still`() {
+        val sun = place(Kind.SUN)
+        val week = place(Kind.WEEK)
+        // Thursday is of no interest to the sun.
+        week.tap { day(4) }
+        assertTrue(week.moves)
+        assertFalse(sun.moves)
+    }
+
+    @Test
+    fun `nothing moves on a phone that is not in use`() {
+        val widget = place(Kind.SWITCH)
+        shadowOf(night.app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        switch(false)
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `nothing moves for someone who has switched animations off`() {
+        val widget = place(Kind.SWITCH)
+        Settings.Global.putFloat(night.app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        switch(false)
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `nothing moves before Android 16`() {
+        val widget = place(Kind.SWITCH)
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        try {
+            switch(false)
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.BAKLAVA)
+        }
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `a new colour or size is simply there`() {
+        val widget = place(Kind.SUN)
+        night.alarms.change { _, _ -> copy(settings = settings.copy(colour = Colour.AMBER)) }
+        assertFalse(widget.moves)
+        val pictures = widget.pictures
+        widget.tell(listOf(SizeF(250f, 250f)))
+        widget.show(SizeF(250f, 250f))
+        Kind.SUN.provider.getDeclaredConstructor().newInstance()
+            .onAppWidgetOptionsChanged(night.app, AppWidgetManager.getInstance(night.app), widget.id, Bundle())
+        assertTrue(widget.pictures > pictures)
+        assertFalse(widget.moves)
+    }
+
+    @Test
+    fun `nothing moves from the first alarm of a morning to the last`() {
+        val all = Kind.entries.map { place(it) }
+        repeat(25) {
+            night.nextRing()
+            assertTrue(all.none { it.moves })
+            night.tap(TapReceiver.STOP)
+            assertTrue(all.none { it.moves })
+        }
+    }
+
+    @Test
+    fun `if a film cannot be made, the new picture is there all the same`() {
+        val widget = place(Kind.WEEK)
+        // As if an older version had shown fewer days.
+        night.alarms.memory.shown = night.alarms.memory.shown!!.let { (scene, colours) -> scene.copy(week = scene.week.take(2)) to colours }
+        val before = widget.picture()
+        switch(false)
+        assertFalse(widget.moves)
+        assertTrue(difference(before, widget.picture()) > 20)
+    }
+
+    @Test
+    fun `only the size that can be seen moves`() {
+        val (upright, wide) = SizeF(373f, 98f) to SizeF(640f, 80f)
+        val widget = place(Kind.SWITCH, upright, wide)
+        switch(false)
+        assertTrue(widget.moves)
+        widget.show(wide)
+        assertFalse(widget.moves)
+        widget.show(upright)
+        assertTrue(widget.moves)
+    }
+
+    private fun View.day(index: Int): View = findViewById<ViewGroup>(R.id.days).getChildAt(index)
+
+    private fun states() = night.alarms.book.value.week(Time.now(), NEW_YORK).map { it.state }
+
+    @Test
+    fun `a tap on a day switches that day and no other`() {
+        val widget = place(Kind.WEEK)
+        val before = states()
+        assertEquals(DayState.RINGS, before[2])
+        widget.tap { day(2) }
+        assertEquals(before.toMutableList().also { it[2] = DayState.OFF }, states())
+        assertEquals(24 + 1, night.rings().count { it < june(8, 12) })
+        assertTrue(night.rings().none { it in june(9, 0)..june(10, 0) })
+        widget.tap { day(2) }
+        assertEquals(before, states())
+        // Saturday has no alarms, and gets the usual ones for once.
+        widget.tap { day(6) }
+        assertEquals(DayState.RINGS, states()[6])
+    }
+
+    @Test
+    fun `a second tap on the same picture does not switch the day back`() {
+        val widget = place(Kind.WEEK)
+        // The home screen has not drawn the new picture yet.
+        PhoneWidgets.shows = { _, _ -> }
+        repeat(2) { widget.tap { day(2) } }
+        assertEquals(DayState.OFF, states()[2])
+    }
+
+    @Test
+    fun `while a morning is under way, a tap on today asks and changes nothing`() {
+        val widget = place(Kind.WEEK)
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        night.at(june(8, 6, 1))
+        night.alarms.sync()
+        val rings = night.rings()
+        shadowOf(night.app).clearNextStartedActivities()
+        widget.tap { day(0) }
+        assertEquals(RingActivity::class.java.name, shadowOf(screen).nextStartedActivity?.component?.className)
+        assertEquals(rings, night.rings())
+        // Tomorrow is not what a sleepy thumb is after.
+        widget.tap { day(1) }
+        assertEquals(DayState.OFF, states()[1])
+    }
+
+    @Test
+    fun `an old picture of today cannot switch off the rest of a morning`() {
+        val widget = place(Kind.WEEK)
+        night.at(june(8, 5, 0))
+        night.alarms.sync()
+        // The picture from before the first alarm is still there, and says that a tap switches today off.
+        PhoneWidgets.shows = { _, _ -> }
+        night.nextRing()
+        widget.tap { day(0) }
+        assertNotNull(app.alarmswitch.ring.RingService.ringing.value)
+        night.tap(TapReceiver.STOP)
+        widget.tap { day(0) }
+        night.at(june(8, 6, 3))
+        widget.tap { day(0) }
+        assertEquals(24, night.rings().count { it < june(8, 12) })
+    }
+
+    @Test
+    fun `today without any alarms left only opens the app`() {
+        val widget = place(Kind.WEEK)
+        assertEquals(DayState.NONE, states()[0])
+        val book = night.alarms.book.value
+        shadowOf(night.app).clearNextStartedActivities()
+        widget.tap { day(0) }
+        assertEquals(book, night.alarms.book.value)
+        assertNotNull(shadowOf(screen).nextStartedActivity)
+    }
+
+    @Test
+    fun `a narrow week shows fewer days`() {
+        fun days(width: Float) = place(Kind.WEEK, SizeF(width, 96f)).view.findViewById<ViewGroup>(R.id.days).childCount
+        assertEquals(listOf(7, 7, 5, 3, 1), listOf(373f, 298f, 224f, 149f, 30f).map(::days))
+    }
+
+    @Test
+    fun `what the record says about a day switched from the widget`() {
+        val widget = place(Kind.WEEK)
+        widget.tap { day(2) }
+        assertEquals("9:10:00 PM  25 alarms switched off on the widget: Tuesday, 6:00 to 8:00 AM.", night.record().last())
+    }
+}

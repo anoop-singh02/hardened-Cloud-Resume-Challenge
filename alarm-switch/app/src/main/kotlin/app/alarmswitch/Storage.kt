@@ -9,6 +9,8 @@ import app.alarmswitch.core.BookJson
 import app.alarmswitch.core.Event
 import app.alarmswitch.core.Record
 import app.alarmswitch.core.Record.with
+import app.alarmswitch.core.Scene
+import app.alarmswitch.core.SceneJson
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -129,6 +131,14 @@ internal class Memory(context: Context) {
     var ownVolume: Int?
         get() = prefs.getInt("ownVolume", -1).takeIf { it >= 0 }
         set(value) = prefs.edit(commit = true) { putInt("ownVolume", value ?: -1) }
+
+    /** What the widgets showed last, and a number that stands for its colours. */
+    var shown: Pair<Scene, Int>?
+        get() = SceneJson.read(prefs.getString("shown", null))?.let { it to prefs.getInt("shownIn", 0) }
+        set(value) = prefs.edit {
+            putString("shown", value?.first?.let(SceneJson::write))
+            putInt("shownIn", value?.second ?: 0)
+        }
 
     /** The wallpaper's main colours, kept because they cannot be looked up on a locked phone. */
     var wallpaper: List<Int>

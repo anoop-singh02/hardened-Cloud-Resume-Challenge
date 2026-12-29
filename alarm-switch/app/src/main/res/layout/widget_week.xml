@@ -1,0 +1,24 @@
+<!-- The next seven days, each a window that is lit when its alarms are on. The code puts them in. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_plate"
+    android:clipToOutline="true"
+    android:theme="@style/Theme.AlarmSwitch.Widget">
+
+    <FrameLayout
+        android:id="@+id/film"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="noHideDescendants" />
+
+    <LinearLayout
+        android:id="@+id/days"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="10dp" />
+</FrameLayout>

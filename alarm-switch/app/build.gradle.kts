@@ -89,6 +89,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.coroutines.android)
+    implementation(libs.remote.compose)
 
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.robolectric)

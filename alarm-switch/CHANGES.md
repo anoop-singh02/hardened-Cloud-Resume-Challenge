@@ -3,6 +3,12 @@
 The newest entry decides the version number, and its text is what the phone shows after updating.
 To release, add an entry on top and merge it to `main`. See the README.
 
+## 1.2
+
+Two new widgets, and all three move now. Alarm sun has a ray for every alarm and turns into a moon
+when they are off. Alarm week shows the next seven days: tap a day to switch only that one off or
+on. You find them in the app under New widgets that move.
+
 ## 1.1
 
 Stop only ever stops the alarm that is ringing. The ones after it stay on, however often you touch

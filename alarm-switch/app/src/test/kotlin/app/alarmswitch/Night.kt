@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.os.HandlerThread
 import android.os.Looper
@@ -21,18 +22,19 @@ import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.Wording
 import app.alarmswitch.core.days
-import app.alarmswitch.core.face
+import app.alarmswitch.core.scene
 import app.alarmswitch.core.lines
 import app.alarmswitch.core.save
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.update.Updates
-import app.alarmswitch.widget.WidgetDrawing
+import app.alarmswitch.widget.Kind
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.rules.ExternalResource
 import org.robolectric.Robolectric
@@ -49,6 +51,21 @@ val MORNING = AlarmSet(id = 0, start = 6 * 60, end = 8 * 60, every = 5, days = W
 /** 2026-06-07 is a Sunday. */
 fun june(day: Int, hour: Int, minute: Int = 0, second: Int = 0): Instant =
     LocalDateTime.of(2026, 6, day, hour, minute, second).atZone(NEW_YORK).toInstant()
+
+/**
+ * How many pixels in a thousand look different. It leaves out the round corners of a widget, which
+ * Android cuts off only when it really draws on a screen.
+ */
+fun difference(a: Bitmap, b: Bitmap): Float {
+    val corner = 60
+    var different = 0
+    for (y in 0 until a.height) for (x in 0 until a.width) {
+        if ((x < corner || x >= a.width - corner) && (y < corner || y >= a.height - corner)) continue
+        val (p, q) = a.getPixel(x, y) to b.getPixel(x, y)
+        if (listOf(16, 8, 0).any { abs((p shr it and 255) - (q shr it and 255)) > 40 }) different++
+    }
+    return different * 1000f / (a.width * a.height)
+}
 
 /** A phone with the app on it, on which no time passes until a test says so. */
 class Night(private val start: Instant) : ExternalResource() {
@@ -72,6 +89,7 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.running = { running }
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
         PhoneWidgets.broken = false
+        PhoneWidgets.shows = { _, _ -> }
         PhoneAudio.listens = { service?.let { !shadowOf(it.get()).isForegroundStopped } == true }
         startApp()
     }
@@ -223,10 +241,10 @@ class Night(private val start: Instant) : ExternalResource() {
 
     fun clearNotices() = notifications.cancelAll()
 
-    /** The widget as a home screen shows it at [now]. */
-    fun widget(size: SizeF, now: Instant = Time.now(), ringing: String? = null): FrameLayout {
-        val face = alarms.book.value.face(now, NEW_YORK, app.wording())
-        val views = WidgetDrawing(app, face, alarms.palette(), ringing).draw(size)
+    /** A widget as a home screen shows it at [now]. */
+    internal fun widget(size: SizeF, now: Instant = Time.now(), ringing: String? = null, kind: Kind = Kind.SWITCH): FrameLayout {
+        val scene = alarms.book.value.scene(now, NEW_YORK, app.wording()).copy(ringing = ringing)
+        val views = kind.drawing(app, scene, alarms.palette()).draw(size)
         val density = app.resources.displayMetrics.density
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val frame = FrameLayout(screen)

@@ -1,5 +1,9 @@
 package app.alarmswitch
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Path
 import android.util.SizeF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.graphics.Insets
+import androidx.core.graphics.createBitmap
 import androidx.core.view.WindowInsetsCompat
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
@@ -39,9 +45,13 @@ import app.alarmswitch.ui.RecordScreen
 import app.alarmswitch.ui.SettingsScreen
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
+import app.alarmswitch.ui.WidgetsScreen
 import app.alarmswitch.ui.shades
+import app.alarmswitch.widget.Kind
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -82,7 +92,7 @@ class PicturesTest {
     }
 
     private fun home(name: String, act: () -> Unit = {}) =
-        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}) }
+        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}, {}) }
 
     @Test
     fun `home, on`() {
@@ -102,6 +112,12 @@ class PicturesTest {
     fun `home, all of it`() {
         sunday.with(MORNING, swim)
         home("home-all")
+    }
+
+    @Test
+    fun `home, scrolled so far that the time is at the status bar`() {
+        sunday.with(MORNING, swim)
+        home("home-scrolled") { compose.onAllNodes(hasScrollAction()).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 330f) } }
     }
 
     /** Monday, a minute after the first alarm was stopped. */
@@ -185,7 +201,14 @@ class PicturesTest {
     @Config(qualifiers = "+h2300dp")
     fun `settings, all of it`() {
         sunday.with(MORNING)
-        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value) {} }
+        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value, {}, {}) }
+    }
+
+    @Test
+    @Config(qualifiers = "+h1200dp")
+    fun `the widgets to choose from`() {
+        sunday.with(MORNING, swim)
+        screen("widgets-page") { WidgetsScreen(sunday.alarms, sunday.alarms.book.value) {} }
     }
 
     private fun ring(name: String, alarms: Int, loudness: Float, act: () -> Unit = {}) {
@@ -246,6 +269,28 @@ class PicturesTest {
         )
     }
 
+    /** For home screens that cannot ask the app for a picture. If this fails, copy the new ones to res/drawable-xxhdpi. */
+    @Test
+    fun `the pictures in the list of widgets are how they look`() {
+        sunday.with(MORNING)
+        val alike = mapOf(Kind.SUN to R.drawable.sun_preview, Kind.WEEK to R.drawable.week_preview).map { (kind, picture) ->
+            val size = kind.usualSize
+            val widget = sunday.widget(size, kind = kind).getChildAt(0)
+            val drawn = createBitmap(3 * size.width.toInt(), 3 * size.height.toInt())
+            Canvas(drawn).apply {
+                scale(drawn.width / widget.width.toFloat(), drawn.height / widget.height.toFloat())
+                val round = sunday.app.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
+                if (kind == Kind.WEEK) clipPath(Path().apply { addRoundRect(0f, 0f, widget.width.toFloat(), widget.height.toFloat(), round, round, Path.Direction.CW) })
+                widget.draw(this)
+            }
+            File("$PICTURES/${sunday.app.resources.getResourceEntryName(picture)}.webp").apply { parentFile!!.mkdirs() }
+                .outputStream().use { drawn.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, it) }
+            val shipped = BitmapFactory.decodeResource(sunday.app.resources, picture, BitmapFactory.Options().apply { inScaled = false })
+            shipped.width == drawn.width && shipped.height == drawn.height && difference(drawn, shipped) < 5
+        }
+        assertEquals(listOf(true, true), alike)
+    }
+
     @Test
     fun widgets() {
         val now = june(7, 21, 10)
@@ -261,17 +306,18 @@ class PicturesTest {
             "strip" to SizeF(373f, 98f), "tall" to SizeF(373f, 196f), "small" to SizeF(224f, 98f),
             "square" to SizeF(149f, 196f), "tiny" to SizeF(75f, 98f),
         )
-        for ((state, book) in books) for ((shape, size) in sizes) {
-            sunday.alarms.change { _, _ -> book }
-            draw("widget-$shape-$state", size, null, now)
-        }
-        sunday.alarms.change { _, _ -> on }
-        for ((shape, size) in sizes) {
-            draw("widget-$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
-            draw("widget-$shape-under-way", size, null, june(8, 6, 36))
+        for (kind in Kind.entries) {
+            fun draw(name: String, size: SizeF, ringing: String?, at: Instant) =
+                sunday.widget(size, at, ringing, kind).captureRoboImage("$PICTURES/widget-${kind.name.lowercase()}-$name.png")
+            for ((state, book) in books) for ((shape, size) in sizes) {
+                sunday.alarms.change { _, _ -> book }
+                draw("$shape-$state", size, null, now)
+            }
+            sunday.alarms.change { _, _ -> on }
+            for ((shape, size) in sizes) {
+                draw("$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
+                draw("$shape-under-way", size, null, june(8, 6, 36))
+            }
         }
     }
-
-    private fun draw(name: String, size: SizeF, ringing: String?, now: java.time.Instant) =
-        sunday.widget(size, now, ringing).captureRoboImage("$PICTURES/$name.png")
 }

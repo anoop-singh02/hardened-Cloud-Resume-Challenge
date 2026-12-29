@@ -155,7 +155,7 @@ class TouchTest {
         night.nextRing()
         night.tap(TapReceiver.STOP)
         night.at(june(8, 6, 1))
-        show { HomeScreen(night.alarms, night.alarms.book.value, {}, {}, {}) }
+        show { HomeScreen(night.alarms, night.alarms.book.value, {}, {}, {}, {}) }
         val switch = compose.onNodeWithContentDescription("Alarms for today")
         switch.performClick()
         wait(1)

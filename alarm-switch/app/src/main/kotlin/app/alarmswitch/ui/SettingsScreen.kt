@@ -56,14 +56,13 @@ import app.alarmswitch.core.Settings
 import app.alarmswitch.core.testAlarm
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
-import app.alarmswitch.widget.SwitchWidget
 import app.alarmswitch.wording
 import kotlinx.coroutines.delay
 
 private const val TEST_SECONDS = 10
 
 @Composable
-internal fun SettingsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
+internal fun SettingsScreen(alarms: Alarms, book: Book, onWidgets: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val settings = book.settings
     val change = { edit: Settings.() -> Settings ->
@@ -81,7 +80,7 @@ internal fun SettingsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
             Colours(alarms, settings.colour) { change { copy(colour = it) } }
             Test(alarms)
             Health()
-            Extras(context)
+            Extras(context, onWidgets)
             Versions()
             About()
             Spacer(Modifier.height(24.dp).navigationBarsPadding())
@@ -234,11 +233,11 @@ private fun Health() {
 }
 
 @Composable
-private fun Extras(context: Context) {
+private fun Extras(context: Context, onWidgets: () -> Unit) {
     SectionTitle("More places for the switch")
     Card {
         Column(Modifier.padding(vertical = 8.dp)) {
-            LinkRow(R.drawable.ic_widgets, "Add the widget to your home screen") { SwitchWidget.offer(context) }
+            LinkRow(R.drawable.ic_widgets, "Widgets for your home screen", onWidgets)
             LinkRow(R.drawable.ic_add, "Add it to Quick Settings") { offerTile(context) }
             LinkRow(R.drawable.ic_open, "Open your Clock app's alarms") { context.openClockApp() }
         }

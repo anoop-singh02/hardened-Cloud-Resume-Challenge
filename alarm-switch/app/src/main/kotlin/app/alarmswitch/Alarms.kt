@@ -17,20 +17,23 @@ import app.alarmswitch.core.certainUntil
 import app.alarmswitch.core.difference
 import app.alarmswitch.core.due
 import app.alarmswitch.core.finish
+import app.alarmswitch.core.isUnderWay
 import app.alarmswitch.core.look
 import app.alarmswitch.core.missed
 import app.alarmswitch.core.osPlan
 import app.alarmswitch.core.recall
 import app.alarmswitch.core.silent
+import app.alarmswitch.core.switchDay
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.core.switchOn
 import app.alarmswitch.core.tidied
 import app.alarmswitch.core.underWay
 import app.alarmswitch.ring.PhoneSounds
 import app.alarmswitch.ring.RingService
-import app.alarmswitch.widget.SwitchWidget
+import app.alarmswitch.widget.Widgets
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +116,13 @@ class Alarms private constructor(private val app: Context) {
         change(where) { now, zone -> if (on) switchOn(now, zone) else switchOff(now, zone) }
     }
 
+    /** One day of the week ahead. Like [switch], it leaves the rest of a morning alone. */
+    fun switchDay(date: LocalDate, on: Boolean, where: Where?) {
+        val asleep = RingService.ringing.value != null || RingService.justStopped
+        if (!on && (asleep || state.value.isUnderWay(date, Time.now(), ZoneId.systemDefault()))) return redraw()
+        change(where) { now, zone -> switchDay(date, on, now, zone) }
+    }
+
     /** What is still to come of a morning that has begun. */
     fun underWay(): Stretch? = state.value.underWay(Time.now(), ZoneId.systemDefault())
 
@@ -185,7 +195,7 @@ class Alarms private constructor(private val app: Context) {
     fun redraw() {
         if (!app.getSystemService(UserManager::class.java).isUserUnlocked) return
         aside("Reading the wallpaper") { readWallpaper() }
-        aside("Drawing the widget") { SwitchWidget.redraw(app) }
+        Widgets.redraw(app)
         aside("Drawing the tile") { SwitchTile.redraw(app) }
     }
 

@@ -4,11 +4,14 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import app.alarmswitch.core.Event
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.ring.RingService
+import app.alarmswitch.widget.Widgets
 import java.time.Instant
+import java.time.LocalDate
 
 /** Woken by Android: an alarm is due, the phone restarted, its clock was changed or the app was updated. */
 class ClockReceiver : BroadcastReceiver() {
@@ -28,6 +31,7 @@ class ClockReceiver : BroadcastReceiver() {
                     Event(Time.now().toEpochMilli(), Event.What.UPDATED, note = "This is version ${BuildConfig.VERSION_NAME}"),
                 )
                 Notices.updated(context)
+                Widgets.advertise(context)
             }
             else -> alarms.sync()
         }
@@ -54,6 +58,10 @@ class TapReceiver : BroadcastReceiver() {
             SWITCH_OFF -> alarms.switch(false, where)
             SWITCH_ON -> alarms.switch(true, where)
             KEEP_OFF -> alarms.change(where) { now, _ -> keepOff(now) }
+            DAY_ON, DAY_OFF -> {
+                val day = LocalDate.ofEpochDay(intent.data!!.schemeSpecificPart.toLong())
+                alarms.switchDay(day, intent.action == DAY_ON, where)
+            }
             STOP -> RingService.stop(where)
         }
         if (intent.action == SWITCH_ON || intent.action == LEAVE_OFF) Notices.clearEvening(context)
@@ -63,15 +71,18 @@ class TapReceiver : BroadcastReceiver() {
         const val SWITCH_ON = "app.alarmswitch.SWITCH_ON"
         const val SWITCH_OFF = "app.alarmswitch.SWITCH_OFF"
         const val KEEP_OFF = "app.alarmswitch.KEEP_OFF"
+        const val DAY_ON = "app.alarmswitch.DAY_ON"
+        const val DAY_OFF = "app.alarmswitch.DAY_OFF"
         const val LEAVE_OFF = "app.alarmswitch.LEAVE_OFF"
         const val STOP = "app.alarmswitch.STOP"
     }
 }
 
-/** A tap that reaches [TapReceiver] at once, and where it was made. */
-internal fun tap(context: Context, action: String, where: Where): PendingIntent = PendingIntent.getBroadcast(
+/** A tap that reaches [TapReceiver] at once, where it was made and, if it was on one day, on which. */
+internal fun tap(context: Context, action: String, where: Where, day: LocalDate? = null): PendingIntent = PendingIntent.getBroadcast(
     context, 0,
     Intent(context, TapReceiver::class.java).setAction(action).setIdentifier(where.name)
+        .setData(day?.let { Uri.fromParts("day", "${it.toEpochDay()}", null) })
         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
     PendingIntent.FLAG_IMMUTABLE,
 )

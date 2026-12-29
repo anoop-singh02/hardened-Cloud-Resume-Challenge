@@ -2,6 +2,7 @@ package app.alarmswitch
 
 import android.graphics.Path
 import app.alarmswitch.core.Step
+import kotlin.math.round
 
 /**
  * The mark of this app: one step per alarm, as tall as it is loud. The widget and the screens
@@ -15,14 +16,16 @@ object Stairs {
         if (it.state == Step.State.OFF) FLAT else (reach * it.loudness / 100f).coerceAtLeast(FLAT)
     }
 
+    /** Where step [i] of [count] begins: between two pixels, so that no hairline shows there. */
+    fun edge(i: Int, count: Int, width: Float): Float = round(width * i / count)
+
     /** One outline for all steps that pass [draw], so no hairlines show between neighbours. */
     inline fun path(heights: List<Float>, width: Float, height: Float, draw: (Int) -> Boolean = { true }): Path {
         val path = Path()
-        val step = width / heights.size
         var open = false
         heights.forEachIndexed { i, share ->
-            val left = i * step
-            val right = left + step
+            val left = edge(i, heights.size, width)
+            val right = edge(i + 1, heights.size, width)
             val top = height * (1 - share)
             if (draw(i)) {
                 if (!open) path.moveTo(left, height)

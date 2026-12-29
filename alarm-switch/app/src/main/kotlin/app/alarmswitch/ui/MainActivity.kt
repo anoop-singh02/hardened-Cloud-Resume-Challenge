@@ -81,6 +81,7 @@ private data class Page(val name: String, val id: Int? = null) {
         const val EDIT = "edit"
         const val SETTINGS = "settings"
         const val RECORD = "record"
+        const val WIDGETS = "widgets"
 
         fun parse(text: String) = Page(text.substringBefore(':'), text.substringAfter(':', "").toIntOrNull())
     }
@@ -133,13 +134,15 @@ private fun Pages(alarms: Alarms, book: Book) {
                     onClose = home,
                 )
             }
-            Page.SETTINGS -> SettingsScreen(alarms, book, onClose = home)
+            Page.SETTINGS -> SettingsScreen(alarms, book, onWidgets = { go(Page(Page.WIDGETS)) }, onClose = home)
+            Page.WIDGETS -> WidgetsScreen(alarms, book, onClose = home)
             Page.RECORD -> RecordScreen(alarms, onClose = home)
             else -> HomeScreen(
                 alarms, book,
                 onEdit = { go(Page(Page.EDIT, it)) },
                 onSettings = { go(Page(Page.SETTINGS)) },
                 onRecord = { go(Page(Page.RECORD)) },
+                onWidgets = { go(Page(Page.WIDGETS)) },
             )
         }
     }
