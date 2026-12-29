@@ -410,8 +410,12 @@ def add_the_widget():
         tap("Back")
     else:
         tap("Add to home screen|Add automatically")
+        until("the app again", lambda: find("Settings"))
+        time.sleep(2)
     shell("input keyevent KEYCODE_HOME")
     until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
+    # In a hurry, the home screen of the emulator once put the same one there twice. Then Android only draws one of them.
+    make_sure("the home screen has added it once", sum(words(node) == "Alarms for tomorrow" for node in nodes()) == 1)
 
 
 def add_the_tile():
