@@ -2,6 +2,8 @@ package app.alarmswitch
 
 import android.content.Intent
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher.Companion.keyIsDefined
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -50,6 +53,44 @@ class PagesTest {
 
         night.alarms.switch(false)
         assertEquals(false, darkClock(), "the main page while it is dark")
+    }
+
+    /** Every text on the page that is cut off, or broken in the middle of a word. */
+    private fun cutOff(): List<String> {
+        compose.waitForIdle()
+        return compose.onAllNodes(keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
+            val text = buildList { node.config[SemanticsActions.GetTextLayoutResult].action!!(this) }.singleOrNull() ?: return@mapNotNull null
+            val words = text.layoutInput.text.text
+            val broken = (0 until text.lineCount - 1).map(text::getLineEnd).any { words[it - 1].isLetterOrDigit() && words[it].isLetterOrDigit() }
+            val lines = 0 until text.lineCount
+            val fits = !text.multiParagraph.didExceedMaxLines && lines.all { text.getLineRight(it) - text.getLineLeft(it) <= node.size.width + 2 } &&
+                text.getLineBottom(lines.last) <= node.size.height + 2
+            words.takeIf { broken || !fits }
+        }
+    }
+
+    @Test
+    fun `nothing is cut off with the largest letters`() {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        assertEquals(emptyList(), cutOff(), "the very first page")
+        night.with(MORNING)
+        assertEquals(emptyList(), cutOff(), "the main page")
+        night.alarms.switch(false)
+        assertEquals(emptyList(), cutOff(), "the main page while they are off")
+        night.alarms.switch(true)
+
+        fun visit(page: String, close: String, open: () -> Unit) {
+            open()
+            assertEquals(emptyList(), cutOff(), page)
+            compose.onNodeWithContentDescription(close).performClick()
+        }
+        visit("settings", "Back") { compose.onNodeWithContentDescription("Settings").performClick() }
+        visit("widgets", "Back") { compose.onNodeWithText("Choose a widget").performScrollTo().performClick() }
+        visit("new alarms", "Close") { compose.onNodeWithText("Add more alarms").performScrollTo().performClick() }
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        visit("what happened", "Back") { compose.onNodeWithText("rang", substring = true).performScrollTo().performClick() }
     }
 
     @Test

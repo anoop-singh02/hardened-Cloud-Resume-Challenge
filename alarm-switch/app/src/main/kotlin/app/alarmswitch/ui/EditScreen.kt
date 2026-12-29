@@ -134,10 +134,10 @@ internal fun EditScreen(
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(64.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onClose != null) RoundButton(R.drawable.ic_close, "Close", close)
-            Text(
+            OneLine(
                 if (onClose == null) "When do you wake up?" else if (original == null) "New alarms" else "Change alarms",
+                shades.moon, if (onClose == null) Type.title else Type.heading,
                 Modifier.weight(1f).padding(horizontal = if (onClose == null) 12.dp else 4.dp),
-                color = shades.moon, style = if (onClose == null) Type.title else Type.heading,
             )
             if (onDelete != null) RoundButton(R.drawable.ic_delete, "Delete these alarms", { deleting = true })
         }

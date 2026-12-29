@@ -68,14 +68,24 @@ class Wording(
 
     private fun midSentence(day: String) = if (day == "Today" || day == "Tomorrow") day.lowercase() else day
 
+    /** "today at 6:00 AM", "on Monday at 6:00 AM" */
+    fun moment(at: Instant, now: Instant): String {
+        val day = dayInSentence(at, now)
+        return "${if (day == "today" || day == "tomorrow") day else "on $day"} at ${clock(at)}"
+    }
+
     fun shortDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
     fun fullDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
 
-    /** "Fri" or, more than six days away, "Jan 2". */
-    fun brief(on: LocalDate, now: Instant): String {
-        val days = ChronoUnit.DAYS.between(now.atZone(zone).toLocalDate(), on)
-        return if (days in 0..6) shortDay(on) else on.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " ${on.dayOfMonth}"
+    /** "today", "Fri" or, more than six days away, "Jan 2". */
+    fun brief(at: Instant, now: Instant): String {
+        val on = at.atZone(zone).toLocalDate()
+        return when (ChronoUnit.DAYS.between(now.atZone(zone).toLocalDate(), on)) {
+            0L -> "today"
+            in 1L..6L -> shortDay(on)
+            else -> on.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " ${on.dayOfMonth}"
+        }
     }
 
     /** "7 h 42 min", "5 min", "3 days 4 h". */
@@ -215,12 +225,11 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
         wait = if (look.on) words.span(now, first) else "",
         back = when {
             look.on -> ""
-            look.backOn != null ->
-                "Back on ${words.dayInSentence(look.backOn.at, now)} at ${words.clock(look.backOn.at)}"
+            look.backOn != null -> "Back ${words.moment(look.backOn.at, now)}"
             look.why == Why.PAUSED -> "Off until you switch them on"
             else -> "Nothing else is set after this"
         },
-        backShort = look.backOn?.takeUnless { look.on }?.let { "Back ${words.brief(it.date, now)}" }.orEmpty(),
+        backShort = look.backOn?.takeUnless { look.on }?.let { "Back ${words.brief(it.at, now)}" }.orEmpty(),
         steps = look.stretch.alarms.distinctBy { it.at }.map {
             Step(
                 it.slot.loudness,

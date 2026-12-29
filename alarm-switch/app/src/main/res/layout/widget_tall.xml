@@ -27,8 +27,10 @@
             style="@style/WidgetText.Detail"
             android:layout_width="match_parent"
             android:layout_height="22dp"
-            android:layout_marginEnd="124dp"
-            android:textSize="16sp" />
+            android:layout_marginEnd="116dp"
+            android:autoSizeMaxTextSize="16sp"
+            android:autoSizeMinTextSize="6dp"
+            android:autoSizeTextType="uniform" />
 
         <TextView
             android:id="@+id/digits"
@@ -37,10 +39,9 @@
             android:layout_height="68dp"
             android:layout_marginEnd="116dp"
             android:autoSizeMaxTextSize="64sp"
-            android:autoSizeMinTextSize="24sp"
+            android:autoSizeMinTextSize="16dp"
             android:autoSizeTextType="uniform"
-            android:gravity="center_vertical"
-            android:letterSpacing="-0.02" />
+            android:gravity="center_vertical" />
 
         <TextView
             android:id="@+id/detail"
@@ -48,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="23dp"
             android:autoSizeMaxTextSize="16sp"
-            android:autoSizeMinTextSize="11sp"
+            android:autoSizeMinTextSize="6dp"
             android:autoSizeTextType="uniform"
             android:gravity="center_vertical" />
     </LinearLayout>
@@ -75,14 +76,15 @@
     <TextView
         android:id="@+id/pill"
         style="@style/WidgetText.Button"
-        android:layout_width="wrap_content"
+        android:layout_width="108dp"
         android:layout_height="54dp"
         android:layout_gravity="top|end"
         android:layout_marginTop="20dp"
         android:layout_marginEnd="20dp"
-        android:minWidth="108dp"
+        android:autoSizeMaxTextSize="18sp"
+        android:autoSizeMinTextSize="7dp"
+        android:autoSizeTextType="uniform"
         android:text="Stop"
-        android:textSize="18sp"
         android:visibility="gone" />
 
     <TextView

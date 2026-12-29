@@ -45,6 +45,8 @@ data class Palette(
     /** Text on any of the dark surfaces. */
     val moon: Int,
     val moonSoft: Int,
+    /** The large buttons of the alarm screen: easy to find in the dark, but not a lamp. */
+    val dusk: Int,
 ) {
     companion object {
         /** Dark surfaces are a cool night blue under every colour. Only what is lit changes. */
@@ -68,6 +70,7 @@ data class Palette(
                 control = night(0.310, 0.032),
                 moon = shade(0.915, 0.022),
                 moonSoft = shade(0.725, 0.030),
+                dusk = shade(0.490, 0.075),
             )
         }
 

@@ -4,8 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
+import android.util.TypedValue
+import android.util.TypedValue.COMPLEX_UNIT_DIP
+import android.util.TypedValue.COMPLEX_UNIT_SP
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
@@ -20,6 +24,7 @@ import app.alarmswitch.core.Why
 import app.alarmswitch.tap
 import app.alarmswitch.ui.PASSED
 import java.time.Instant
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -45,36 +50,46 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
     override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =
         SwitchFilm(context, before as SwitchDrawing, this).at(size, since)
 
-    override fun draw(size: SizeF): Sheet = when {
-        size.width < 110 -> tiny(size)
-        size.width < 240 -> small(size)
-        size.height < 150 -> strip(size)
-        else -> tall(size)
+    override fun draw(size: SizeF): Sheet = when (form(size)) {
+        Form.TINY -> tiny(size)
+        Form.SMALL -> small(size)
+        Form.STRIP -> strip(size)
+        Form.TALL -> tall(size)
     }
 
     override fun preview(): RemoteViews = draw(Kind.SWITCH.usualSize).views
 
-    /** How much of the height the loudest step takes up. */
-    private fun reach(size: SizeF): Float = when {
-        size.width < 110 -> 0.4f
-        size.width < 240 -> 0.5f
-        size.height < 150 -> 0.56f
-        else -> 0.6f
+    /** What there is room for. [reach] is how much of the height the loudest step takes up. */
+    private enum class Form(val reach: Float) { TINY(0.4f), SMALL(0.5f), STRIP(0.56f), TALL(0.6f) }
+
+    private fun form(size: SizeF) = when {
+        size.width < 110 || size.width < 240 && size.height < 80 -> Form.TINY
+        size.width < 240 || size.width < 300 && size.height in 80f..<150f -> Form.SMALL
+        size.height < 150 -> Form.STRIP
+        else -> Form.TALL
     }
 
-    fun heights(size: SizeF): List<Float> = Stairs.heights(face.steps, reach(size))
+    fun heights(size: SizeF): List<Float> = Stairs.heights(face.steps, form(size).reach)
+
+    /** The second line. */
+    private val detail = if (ringing != null) "Ringing now" else face.detail
 
     private fun strip(size: SizeF) = plate(R.layout.widget_strip, size) {
         write(R.id.headline, ringing ?: face.headline, strong)
-        write(R.id.detail, if (ringing != null) "Ringing now" else face.detail, soft)
+        write(R.id.detail, detail, soft)
+        views.setViewVisibility(R.id.detail, if (size.height < 55 || size.width < 300) View.GONE else View.VISIBLE)
         switch()
     }
 
     private fun tall(size: SizeF) = plate(R.layout.widget_tall, size) {
-        val time = ringing?.substringBefore(' ') ?: face.digits
-        write(R.id.day, if (ringing != null) "Ringing now" else face.day, soft)
-        write(R.id.digits, time, if (bright) palette.ink else palette.offDim)
-        views.setViewVisibility(R.id.digits, if (time.isEmpty()) View.GONE else View.VISIBLE)
+        val (day, large) = when {
+            ringing != null -> "Ringing now" to ringing.substringBefore(' ')
+            face.why == Why.SETS_OFF -> "All sets" to "Off"
+            else -> face.day to face.digits
+        }
+        write(R.id.day, day, soft)
+        write(R.id.digits, large, if (bright) palette.ink else palette.offDim)
+        views.setViewVisibility(R.id.digits, if (large.isEmpty()) View.GONE else View.VISIBLE)
         val line = when {
             ringing != null -> ringing.substringAfter(' ')
             !face.on -> if (face.why == Why.SKIPPED) "Off. ${face.back}" else face.back
@@ -84,8 +99,8 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
         write(R.id.detail, line, strong)
         switch()
 
-        // Off means only the next morning, so offer the other thing it could have meant.
-        val offer = ringing == null && face.why == Why.SKIPPED
+        // Off means only the next morning, so offer the other thing it could have meant, if there is room under the words.
+        val offer = ringing == null && face.why == Why.SKIPPED && size.height >= 192
         views.setViewVisibility(R.id.keep_off, if (offer) View.VISIBLE else View.GONE)
         write(R.id.keep_off, "Keep off", palette.moon)
         ground(R.id.keep_off, palette.offTrack)
@@ -94,15 +109,29 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
 
     private fun small(size: SizeF) = plate(R.layout.widget_small, size) {
         write(R.id.headline, ringing ?: face.headline, strong)
-        write(R.id.detail, if (ringing != null) "Ringing now" else face.detail, soft)
+        write(R.id.detail, detail, soft)
         views.setViewVisibility(R.id.detail, if (size.height < 140) View.GONE else View.VISIBLE)
+        views.setViewLayoutHeight(R.id.detail, 17f * lines(size.width - 28), COMPLEX_UNIT_DIP)
         switch()
+    }
+
+    /** How many lines the second line takes. If this is a little wrong, its letters will be a little smaller. */
+    private fun lines(width: Float): Int {
+        val metrics = context.resources.displayMetrics
+        val paint = Paint().apply {
+            textSize = TypedValue.applyDimension(COMPLEX_UNIT_SP, 13f, metrics)
+            typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+        }
+        return if (paint.measureText(detail) < width * metrics.density) 1 else 2
     }
 
     private fun tiny(size: SizeF) = plate(R.layout.widget_tiny, size) {
         val word = if (face.why == Why.EMPTY) "Set up" else if (face.on) "On" else "Off"
         write(R.id.headline, turn.word ?: word, strong)
         icon(R.id.icon, icon, strong)
+        val side = min(36f, size.height - 22)
+        views.setViewLayoutWidth(R.id.icon, side, COMPLEX_UNIT_DIP)
+        views.setViewLayoutHeight(R.id.icon, side, COMPLEX_UNIT_DIP)
         button(android.R.id.background, turn.onTap, turn.spoken)
     }
 

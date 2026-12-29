@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -359,7 +360,7 @@ private fun Prompt(
             Column {
                 Text(title, color = shades.moon, style = Type.strong)
                 Text(text, Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
-                Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                     PillButton(action, onAction, strong = strong)
                     if (second != null) PillButton(second, onSecond, colour = Color.Transparent)
                 }
@@ -402,21 +403,15 @@ private fun DayWindow(day: DayLook, isToday: Boolean, words: Wording, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val label = if (isToday) "Today" else words.shortDay(day.date)
-        Text(
-            label, Modifier.padding(bottom = 6.dp).clearAndSetSemantics {},
-            color = if (rings) shades.moon else shades.moonSoft, style = Type.small, maxLines = 1,
-        )
+        OneLine(label, if (rings) shades.moon else shades.moonSoft, Type.small, Modifier.padding(bottom = 6.dp).clearAndSetSemantics {})
         Box(
             Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(fill)
-                .border(1.5.dp, frame, RoundedCornerShape(18.dp)).clearAndSetSemantics {},
+                .border(1.5.dp, frame, RoundedCornerShape(18.dp)).padding(horizontal = 3.dp).clearAndSetSemantics {},
             Alignment.Center,
         ) {
             when (day.state) {
-                DayState.RINGS -> Text(first!!, color = shades.ink, style = Type.strong.copy(fontSize = 14.sp), maxLines = 1)
-                DayState.OFF -> Text(
-                    first!!, color = shades.moonSoft, maxLines = 1,
-                    style = Type.small.copy(textDecoration = TextDecoration.LineThrough),
-                )
+                DayState.RINGS -> OneLine(first!!, shades.ink, Type.strong.copy(fontSize = 14.sp))
+                DayState.OFF -> OneLine(first!!, shades.moonSoft, Type.small.copy(textDecoration = TextDecoration.LineThrough))
                 DayState.NONE -> if (first != null) Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = shades.offDim)
                 DayState.DONE -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = shades.offDim)
             }

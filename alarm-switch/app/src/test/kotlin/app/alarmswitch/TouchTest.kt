@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import app.alarmswitch.core.Where
@@ -60,7 +61,7 @@ class TouchTest {
 
     private fun wait(seconds: Int) = compose.mainClock.advanceTimeBy(seconds * 1000L)
 
-    private fun button(text: String): SemanticsNodeInteraction = compose.onAllNodesWithText(text).onFirst()
+    private fun button(text: String): SemanticsNodeInteraction = compose.onNodeWithText(text)
 
     private fun placeOf(text: String): Offset = button(text).fetchSemanticsNode().boundsInRoot.center
 
@@ -199,6 +200,24 @@ class TouchTest {
         assertFalse(widget().switch().isChecked)
         widget().swipe(0, 0)
         assertEquals(june(8, 6), night.rings().first())
+    }
+
+    @Test
+    fun `two rows high, it can also keep them off`() {
+        night.with(MORNING)
+        fun widget() = night.widget(SizeF(373f, 196f))
+        fun View.keepOff(): View = findViewById(R.id.keep_off)
+        assertFalse(widget().keepOff().isShown)
+
+        assertTrue(widget().findViewById<View>(R.id.flip).performClick())
+        night.settle()
+        assertEquals(june(9, 6), night.rings().first())
+        assertTrue(widget().keepOff().isShown)
+
+        assertTrue(widget().keepOff().performClick())
+        night.settle()
+        assertEquals(emptyList(), night.rings())
+        assertFalse(widget().keepOff().isShown)
     }
 
     @Test

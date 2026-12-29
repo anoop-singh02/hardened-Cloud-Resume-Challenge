@@ -46,7 +46,7 @@ class RingService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = this
-        ringer = Ringer(this) { loudness.value = it }
+        ringer = Ringer(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -131,16 +131,12 @@ class RingService : Service() {
 
         private val main = Handler(Looper.getMainLooper())
         private val now = MutableStateFlow<Occurrence?>(null)
-        private val loudness = MutableStateFlow(0f)
         private var running: RingService? = null
         private var awake: PowerManager.WakeLock? = null
         private var stoppedAt = Instant.MIN
 
         /** The alarm going off at this moment. */
         val ringing: StateFlow<Occurrence?> = now.asStateFlow()
-
-        /** How loud it is so far, from 0 to 100. */
-        val level: StateFlow<Float> = loudness.asStateFlow()
 
         /** False if Android does not allow it at this moment. */
         fun start(context: Context, alarm: Occurrence): Boolean {

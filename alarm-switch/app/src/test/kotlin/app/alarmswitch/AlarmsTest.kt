@@ -1,11 +1,15 @@
 package app.alarmswitch
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.app.Notification
 import android.content.Intent
+import android.graphics.Color
 import android.os.Looper
 import android.os.Process
+import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.OffMeans
 import app.alarmswitch.core.Where
@@ -410,6 +414,31 @@ class AlarmsTest {
         assertEquals("Stopped", night.notice("6:00 AM alarm")!!.extras.getCharSequence(Notification.EXTRA_TEXT))
         night.settle()
         assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
+    }
+
+    /** How much light a screen gives off, as a share of what it would if all of it were white. */
+    private fun light(screen: Activity): Double {
+        val picture = (screen.window.decorView as ViewGroup).picture()
+        val dots = IntArray(picture.width * picture.height)
+        picture.getPixels(dots, 0, picture.width, 0, 0, picture.width, picture.height)
+        return dots.map { Color.luminance(it).toDouble() }.average()
+    }
+
+    // On 29 December 2026 every alarm rang, but the screen was too bright for somebody just awake.
+
+    @Test
+    fun `however loud it gets, the alarm screen stays dark and leaves the brightness to the phone`() {
+        night.with(MORNING)
+        repeat(25) { night.nextRing() }
+        Robolectric.buildActivity(RingActivity::class.java).setup().use {
+            repeat(3) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+                night.settle()
+            }
+            val light = light(it.get())
+            assertTrue(light in 0.02..0.1, "It gives off $light")
+            assertEquals(BRIGHTNESS_OVERRIDE_NONE, it.get().window.attributes.screenBrightness)
+        }
     }
 
     @Test

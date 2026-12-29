@@ -90,6 +90,26 @@ class WordingTest {
     }
 
     @Test
+    fun `it says when they come back`() {
+        val book = Book(sets = listOf(morning), nextId = 2)
+        fun back(book: Book, now: Instant) = book.face(now, ZONE, twelve).let { it.back to it.backShort }
+
+        val evening = at(MONDAY.minusDays(1), 21)
+        assertEquals("Back on Tuesday at 6:00 AM" to "Back Tue", back(book.switchOff(evening, ZONE), evening))
+        // It is Monday already for somebody who is up late.
+        val night = at(MONDAY, 0, 30)
+        assertEquals("Back tomorrow at 6:00 AM" to "Back Tue", back(book.switchOff(night, ZONE), night))
+        val twice = book.copy(sets = book.sets + morning.copy(id = 2, start = 1200, end = 1230))
+        assertEquals("Back today at 8:00 PM" to "Back today", back(twice.switchOff(night, ZONE), night))
+        // One that begins just before midnight, without the alarm that would ring before it.
+        val late = Book(sets = listOf(morning.copy(start = 1435, end = 30, leftOut = setOf(1435))))
+        assertEquals("Back on Wednesday at 12:00 AM" to "Back Wed", back(late.switchOff(evening, ZONE), evening))
+
+        val far = MONDAY.plusDays(16)
+        assertEquals("Back on Wed, Jan 20 at 6:00 AM" to "Back Jan 20", back(book.pauseUntil(far, evening), evening))
+    }
+
+    @Test
     fun `the two lines on the widget say what will happen`() {
         val evening = at(MONDAY.minusDays(1), 21)
         fun lines(book: Book, now: Instant, words: Wording = twelve) =

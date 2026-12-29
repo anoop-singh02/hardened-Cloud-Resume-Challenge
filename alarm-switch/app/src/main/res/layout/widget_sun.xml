@@ -34,7 +34,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:autoSizeMaxTextSize="40dp"
-                android:autoSizeMinTextSize="7dp"
+                android:autoSizeMinTextSize="5dp"
                 android:autoSizeStepGranularity="0.25dp"
                 android:autoSizeTextType="uniform"
                 android:gravity="center" />
@@ -45,11 +45,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:autoSizeMaxTextSize="112dp"
-                android:autoSizeMinTextSize="9dp"
+                android:autoSizeMinTextSize="5dp"
                 android:autoSizeStepGranularity="0.5dp"
                 android:autoSizeTextType="uniform"
-                android:gravity="center"
-                android:letterSpacing="-0.02" />
+                android:gravity="center" />
 
             <TextView
                 android:id="@+id/detail"
@@ -57,7 +56,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:autoSizeMaxTextSize="40dp"
-                android:autoSizeMinTextSize="7dp"
+                android:autoSizeMinTextSize="5dp"
                 android:autoSizeStepGranularity="0.25dp"
                 android:autoSizeTextType="uniform"
                 android:gravity="center" />

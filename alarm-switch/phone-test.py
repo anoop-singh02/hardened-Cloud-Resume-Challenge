@@ -259,6 +259,15 @@ def read_the_clock(page):
     make_sure(f"{page}: the clock at the top can be read", max(seen) - min(seen) > 400)
 
 
+def spare_the_eyes():
+    """The alarm screen is dark, however loud the alarm has got, and leaves the brightness to the phone."""
+    dots = picture_of((0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:]))).dots()
+    light = sum(max(dot) > 128 for dot in dots) / len(dots)
+    window = shell("dumpsys window windows | grep -A 8 'Window{.*RingActivity'")
+    print(f"    {light:.1%} of it is bright. Its own brightness:", re.findall(r"sbrt=\S+", window) or "none", flush=True)
+    make_sure("the alarm screen is dark, and as bright as the phone wants it", 0.01 < light < 0.15 and "mAttrs" in window and "sbrt" not in window)
+
+
 def on_top():
     return shell("dumpsys activity activities | grep topResumedActivity")
 
@@ -576,6 +585,7 @@ def wake_up(weekday, hour, minute, asleep=True):
 
 def touch_the_alarm_screen(monday):
     wake_up(0, 6, 0)
+    spare_the_eyes()
     stop = find("Stop")
     left, top, right, bottom = edges(stop)
     touch(middle(stop))
@@ -1078,6 +1088,11 @@ def whole_morning(monday):
             go_to_sleep()
         travel(0, *divmod(hour * 60 + minute - 1, 60), 50)
         until_it_rings(name, 60)
+        if i == 24:
+            # After its 20 seconds, the last one is as loud as it gets.
+            time.sleep(25)
+            shot("the-last-one")
+            spare_the_eyes()
         way = ways[i % len(ways)]
         if way() is None:
             until_silence()

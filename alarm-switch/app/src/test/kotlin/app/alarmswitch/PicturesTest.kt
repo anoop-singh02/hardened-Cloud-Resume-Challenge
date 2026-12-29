@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -38,7 +39,6 @@ import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.save
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.ring.RingScreen
-import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.EditScreen
 import app.alarmswitch.ui.HomeScreen
 import app.alarmswitch.ui.RecordScreen
@@ -53,7 +53,6 @@ import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import kotlin.test.assertEquals
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -211,51 +210,38 @@ class PicturesTest {
         screen("widgets-page") { WidgetsScreen(sunday.alarms, sunday.alarms.book.value) {} }
     }
 
-    private fun ring(name: String, alarms: Int, loudness: Float, act: () -> Unit = {}) {
+    private fun ring(name: String, alarms: Int, act: () -> Unit = {}) {
         sunday.with(MORNING)
         repeat(alarms) { sunday.nextRing() }
-        screen(name, act = {
-            level(loudness)
-            act()
-        }) { RingScreen(onClose = {}) }
-    }
-
-    /** Sets how loud the alarm has got, which would take real seconds. */
-    @Suppress("UNCHECKED_CAST")
-    private fun level(loudness: Float) {
-        val field = RingService::class.java.getDeclaredField("loudness").apply { isAccessible = true }
-        (field.get(null) as MutableStateFlow<Float>).value = loudness
+        screen(name, act) { RingScreen(onClose = {}) }
     }
 
     @Test
-    fun `an alarm that has just begun`() = ring("ring-start", 1, 12f)
+    fun `the first alarm`() = ring("ring-first", 1)
 
     @Test
-    fun `an alarm half way up`() = ring("ring-half", 12, 57f)
+    fun `the last alarm`() = ring("ring-last", 25)
 
     @Test
-    fun `the last alarm`() = ring("ring-last", 25, 100f)
+    fun `after stopping one`() = ring("ring-stopped", 3) { compose.onNodeWithText("Stop").performClick() }
+
+    private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 
     @Test
-    fun `after stopping one`() = ring("ring-stopped", 3, 26f) { compose.onAllNodesWithText("Stop").onFirst().performClick() }
-
-    private fun sayImUp() = compose.onAllNodesWithText("I'm up").onFirst().performClick()
-
-    @Test
-    fun `asking about the rest`() = ring("ring-question", 3, 26f) { sayImUp() }
+    fun `asking about the rest`() = ring("ring-question", 3) { sayImUp() }
 
     @Test
     @Config(qualifiers = "w918dp-h411dp-land-420dpi")
-    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3, 26f) { sayImUp() }
+    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3) { sayImUp() }
 
     @Test
-    fun `asking about the last one`() = ring("ring-question-last", 24, 96f) { sayImUp() }
+    fun `asking about the last one`() = ring("ring-question-last", 24) { sayImUp() }
 
     @Test
-    fun `after switching off the rest`() = ring("ring-finished", 3, 26f) {
+    fun `after switching off the rest`() = ring("ring-finished", 3) {
         sayImUp()
         compose.mainClock.advanceTimeBy(500)
-        compose.onAllNodesWithText("Yes, I'm up").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(9, 6) }
     }
 

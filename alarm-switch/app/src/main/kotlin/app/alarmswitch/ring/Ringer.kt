@@ -24,7 +24,7 @@ import app.alarmswitch.core.Volume
  *
  * It works on a thread of its own, so a sound that is slow to open cannot freeze the Stop button.
  */
-internal class Ringer(private val context: Context, private val onLevel: (Float) -> Unit = {}) {
+internal class Ringer(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val thread = HandlerThread("ringer").apply { start() }
@@ -81,7 +81,6 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
         player?.release()
         player = null
         level = 0f
-        onLevel(level)
         val alarms = Alarms.of(context)
         alarms.aside("Ending the vibration") { vibrator.cancel() }
         alarms.aside("Letting others play again") { audio.abandonAudioFocusRequest(focus) }
@@ -104,7 +103,6 @@ internal class Ringer(private val context: Context, private val onLevel: (Float)
             }
             val gain = Volume.gain(level, shortfallDb) * if (audio.mode in CALLS) DURING_CALL else 1f
             player?.setVolume(gain, gain)
-            onLevel(level)
             handler.postDelayed(this, 100)
         }
     }
