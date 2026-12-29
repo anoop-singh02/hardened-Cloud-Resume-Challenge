@@ -32,6 +32,8 @@ class ClockReceiver : BroadcastReceiver() {
                 )
                 Notices.updated(context)
                 Widgets.advertise(context)
+                // It takes a moment to find out, and the first tap should not have to wait for that.
+                alarms.aside("Playing films to nobody") { Widgets.canMove(context) }
             }
             else -> alarms.sync()
         }

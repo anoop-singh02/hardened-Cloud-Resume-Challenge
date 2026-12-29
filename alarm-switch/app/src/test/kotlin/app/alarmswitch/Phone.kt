@@ -12,6 +12,12 @@ import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
 import android.widget.RemoteViews
+import androidx.compose.remote.core.operations.Header
+import androidx.compose.remote.creation.RemoteComposeWriter
+import androidx.compose.remote.creation.RemoteComposeWriter.HTag
+import androidx.compose.remote.creation.dsl.RcProfile
+import androidx.compose.remote.creation.dsl.RcProfileFlags
+import androidx.compose.remote.creation.modifiers.RecordingModifier
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
@@ -89,19 +95,44 @@ class PhoneViews {
 
 val RemoteViews.isFilm: Boolean get() = ReflectionHelpers.callInstanceMethod(this, "hasDrawInstructions")
 
-/** Can neither make films nor show them, if it is told so. */
+/** Can neither make films nor show nor play them, if it is told so. */
 @Implements(RemoteViews.DrawInstructions.Builder::class)
 class PhoneFilms {
     @RealObject private lateinit var builder: RemoteViews.DrawInstructions.Builder
 
     @Implementation
-    fun build(): RemoteViews.DrawInstructions =
-        if (makes) Shadow.directlyOn(builder, RemoteViews.DrawInstructions.Builder::class.java, "build")
-        else throw NoSuchMethodError("What film?")
+    fun build(): RemoteViews.DrawInstructions {
+        trouble?.let { throw it }
+        if (!plays) ReflectionHelpers.setField(builder, "mInstructions", listOf(endless))
+        return Shadow.directlyOn(builder, RemoteViews.DrawInstructions.Builder::class.java, "build")
+    }
 
     companion object {
-        var makes = true
+        /** What happens when somebody makes one. */
+        var trouble: Throwable? = null
         var shows = true
+        var plays = true
+
+        /** Nothing seems to be wrong with this one until it is drawn. Then it takes more than Android allows. */
+        private val endless: ByteArray by lazy {
+            val player = RcProfile.core(docApiLevel = 6, profileFlags = RcProfileFlags.Baseline)
+            RemoteComposeWriter(player.profile, HTag(Header.DOC_WIDTH, 100), HTag(Header.DOC_HEIGHT, 100)).run {
+                root {
+                    startCanvas(RecordingModifier().fillMaxSize())
+                    startLoop(30_000f)
+                    drawRect(0f, 0f, 100f, 100f)
+                    endLoop()
+                    endCanvas()
+                }
+                encodeToByteArray()
+            }
+        }
+
+        fun reset() {
+            trouble = null
+            shows = true
+            plays = true
+        }
     }
 }
 

@@ -66,6 +66,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
     val other = remember(book, now) {
         (if (scene.face.on) book.switchOff(now, zone) else book.switchOn(now, zone)).scene(now, zone, words)
     }
+    val moves = remember { Widgets.canMove(context) }
     LaunchedEffect(Unit) { alarms.later { Widgets.advertise(context) } }
 
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
@@ -75,7 +76,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
             Text(
-                "Tap one to see how it moves. It only switches your alarms once it's on your home screen.",
+                "Tap one to see how it ${if (moves) "moves" else "changes"}. It only switches your alarms once it's on your home screen.",
                 color = shades.moonSoft, style = Type.small,
             )
             Kind.entries.forEach { kind ->
@@ -84,7 +85,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
                         BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.Center) {
                             val size = SizeF(minOf(kind.usualSize.width, maxWidth.value), kind.usualSize.height)
                             Preview(
-                                kind, size,
+                                kind, size, moves,
                                 now = remember(scene, palette) { kind.drawing(context, scene, palette) },
                                 other = remember(other, palette) { kind.drawing(context, other, palette) },
                             )
@@ -110,9 +111,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
 
 /** The widget itself. Going to [other] and back shows how it moves. */
 @Composable
-private fun Preview(kind: Kind, size: SizeF, now: WidgetDrawing, other: WidgetDrawing) {
-    val context = LocalContext.current
-    val moves = remember { Widgets.canMove(context) }
+private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing, other: WidgetDrawing) {
     var picture by remember(now, size) { mutableStateOf(now.draw(size).views) }
     // Leads to the picture, if there is one.
     var film by remember(now, size) { mutableStateOf<RemoteViews?>(null) }

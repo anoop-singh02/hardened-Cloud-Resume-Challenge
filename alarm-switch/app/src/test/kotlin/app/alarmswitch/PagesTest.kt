@@ -1,5 +1,7 @@
 package app.alarmswitch
 
+import android.content.Intent
+import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The way through the pages of the app. */
@@ -47,5 +50,30 @@ class PagesTest {
 
         night.alarms.switch(false)
         assertEquals(false, darkClock(), "the main page while it is dark")
+    }
+
+    @Test
+    fun `what is shared says all that helps to find out what went wrong`() {
+        night.with(MORNING)
+        night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
+        night.nextRing()
+        night.tap(TapReceiver.STOP)
+        compose.onNodeWithText("rang", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Share").performClick()
+        val letter = shadowOf(compose.activity).nextStartedActivity.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+        assertEquals(
+            """
+            Alarm Switch ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, Android ${Build.VERSION.RELEASE} ${Build.ID}
+            Widgets: can move
+
+            Today
+            6:00 AM  Rang for 1 s, stopped on the widget.
+
+            Yesterday
+            9:10:00 PM  Alarm times changed in the app.
+            9:10:00 PM  The app updated itself. This is version ${BuildConfig.VERSION_NAME}.
+            """.trimIndent(),
+            letter.getStringExtra(Intent.EXTRA_TEXT),
+        )
     }
 }

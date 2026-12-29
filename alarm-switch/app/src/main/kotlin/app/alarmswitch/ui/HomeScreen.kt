@@ -320,7 +320,7 @@ private fun Setup(alarms: Alarms, onWidgets: () -> Unit) {
             ) { onWidgets() }
         } else if (WIDGETS !in settled) {
             Prompt(
-                R.drawable.ic_widgets, "New widgets that move",
+                R.drawable.ic_widgets, if (remember { Widgets.canMove(context) }) "New widgets that move" else "New widgets",
                 "A sun with a ray for every alarm, and the next seven days to tap on and off.",
                 "See them", second = "Not now", onSecond = { settle(WIDGETS) },
             ) {

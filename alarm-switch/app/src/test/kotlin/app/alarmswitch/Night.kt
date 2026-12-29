@@ -103,8 +103,7 @@ class Night(private val start: Instant) : ExternalResource() {
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
         PhoneWidgets.broken = false
         PhoneWidgets.shows = { _, _ -> }
-        PhoneFilms.makes = true
-        PhoneFilms.shows = true
+        PhoneFilms.reset()
         PhoneAudio.listens = { service?.let { !shadowOf(it.get()).isForegroundStopped } == true }
         startApp()
     }

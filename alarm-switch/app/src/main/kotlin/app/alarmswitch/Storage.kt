@@ -11,6 +11,7 @@ import app.alarmswitch.core.Record
 import app.alarmswitch.core.Record.with
 import app.alarmswitch.core.Scene
 import app.alarmswitch.core.SceneJson
+import app.alarmswitch.widget.Rehearsal
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -138,6 +139,14 @@ internal class Memory(context: Context) {
         set(value) = prefs.edit {
             putString("shown", value?.first?.let(SceneJson::write))
             putInt("shownIn", value?.second ?: 0)
+        }
+
+    /** How it went when the app last tried to play films to itself. */
+    var rehearsal: Rehearsal?
+        get() = prefs.getString("rehearsal", null)?.let { Rehearsal(it, prefs.getString("rehearsalWrong", null)) }
+        set(value) = prefs.edit(commit = true) {
+            putString("rehearsal", value?.version)
+            putString("rehearsalWrong", value?.wrong)
         }
 
     /** The wallpaper's main colours, kept because they cannot be looked up on a locked phone. */

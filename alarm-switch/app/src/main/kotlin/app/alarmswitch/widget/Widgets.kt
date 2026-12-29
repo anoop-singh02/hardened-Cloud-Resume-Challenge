@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration.ORIENTATION_LANDSCAPE
+import android.os.Build
 import android.os.Build.VERSION.SDK_INT
 import android.os.Build.VERSION_CODES.BAKLAVA
 import android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM
@@ -21,8 +22,10 @@ import android.util.Log
 import android.util.SizeF
 import android.view.accessibility.AccessibilityManager
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import app.alarmswitch.Alarms
+import app.alarmswitch.BuildConfig
 import app.alarmswitch.R
 import app.alarmswitch.TAG
 import app.alarmswitch.Time
@@ -116,7 +119,36 @@ internal object Widgets {
     /** Whether this phone can play films, and its owner likes to see things move. */
     fun canMove(context: Context): Boolean =
         SDK_INT >= BAKLAVA && RemoteViews.DrawInstructions.getSupportedVersion() >= FILM_VERSION &&
-            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0 &&
+            hasRehearsed(context.applicationContext)
+
+    /**
+     * Whether films look right on this phone. The app finds out before anybody sees one, and does so again
+     * whenever there is a new version of it, or of Android.
+     */
+    @RequiresApi(BAKLAVA)
+    private fun hasRehearsed(context: Context): Boolean {
+        val memory = Alarms.of(context).memory
+        val version = "${BuildConfig.VERSION_NAME} on ${Build.FINGERPRINT}"
+        memory.rehearsal?.takeIf { it.version == version }?.let { return it.wrong == null }
+        // Views belong on this thread.
+        if (!Looper.getMainLooper().isCurrentThread) {
+            main.post { hasRehearsed(context) }
+            return false
+        }
+        // Should this end the app, there will be no second time.
+        memory.rehearsal = Rehearsal(version, "It ended the app")
+        val wrong = try {
+            rehearse(context)
+        } catch (e: Exception) {
+            e.toString()
+        } catch (e: LinkageError) {
+            e.toString()
+        }
+        if (wrong != null) Log.w(TAG, "The widgets will not move here: $wrong")
+        memory.rehearsal = Rehearsal(version, wrong)
+        return wrong == null
+    }
 
     /**
      * For the home screen to choose from, depending on how the phone is held. It takes the largest one that
@@ -140,9 +172,6 @@ internal object Widgets {
         true
     } catch (e: Exception) {
         Log.e(TAG, "Could not show a film", e)
-        false
-    } catch (e: LinkageError) {
-        Log.e(TAG, "This phone does not know films", e)
         false
     }
 

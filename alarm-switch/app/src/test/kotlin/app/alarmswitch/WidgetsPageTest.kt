@@ -5,6 +5,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.descendants
 import app.alarmswitch.ui.Shades
@@ -31,6 +32,9 @@ class WidgetsPageTest {
     fun setUp() {
         compose.mainClock.autoAdvance = false
         night.with(MORNING)
+    }
+
+    private fun open() {
         val alarms = night.alarms
         compose.setContent { SwitchTheme(Shades(alarms.palette())) { WidgetsScreen(alarms, alarms.book.value) {} } }
         pass(100)
@@ -50,6 +54,8 @@ class WidgetsPageTest {
 
     @Test
     fun `each widget moves once by itself, and again when it is touched`() {
+        open()
+        compose.onNodeWithText("Tap one to see how it moves", substring = true).assertExists()
         val before = words()
         assertEquals(0, films())
         pass(2200)
@@ -64,9 +70,45 @@ class WidgetsPageTest {
         assertEquals(before, words())
     }
 
-    private fun showsAllTheSame() {
+    /** On a phone that has trouble with films, a touch still shows what a widget looks like when it is switched. */
+    private fun standsStill() {
+        open()
+        compose.onNodeWithText("Tap one to see how it changes", substring = true).assertExists()
         val before = words()
         assertTrue("Off" !in before)
+        pass(5000)
+        assertEquals(before, words())
+        touch("Alarm sun")
+        pass(100)
+        assertEquals(0, films())
+        assertEquals(1, words().count { it == "Off" })
+        pass(5000)
+        assertEquals(before, words())
+    }
+
+    @Test
+    fun `on a phone that cannot make films, it shows the pictures`() {
+        PhoneFilms.trouble = NoSuchMethodError("What film?")
+        standsStill()
+    }
+
+    @Test
+    fun `on a phone that cannot show them, too`() {
+        PhoneFilms.shows = false
+        standsStill()
+    }
+
+    @Test
+    fun `on a phone that gives up in the middle of one, too`() {
+        PhoneFilms.plays = false
+        standsStill()
+    }
+
+    @Test
+    fun `if a film fails nevertheless, the picture is there all the same`() {
+        open()
+        PhoneFilms.shows = false
+        val before = words()
         pass(2200)
         assertEquals(0, films())
         // One on the sun, and the others on the week.
@@ -76,19 +118,8 @@ class WidgetsPageTest {
     }
 
     @Test
-    fun `on a phone that cannot make films, it shows the pictures`() {
-        PhoneFilms.makes = false
-        showsAllTheSame()
-    }
-
-    @Test
-    fun `on a phone that cannot show them, too`() {
-        PhoneFilms.shows = false
-        showsAllTheSame()
-    }
-
-    @Test
     fun `nothing here touches the alarms`() {
+        open()
         val book = night.alarms.book.value
         listOf("Alarm switch", "Alarm sun", "Alarm week").forEach { touch(it); pass(1000) }
         assertEquals(book, night.alarms.book.value)

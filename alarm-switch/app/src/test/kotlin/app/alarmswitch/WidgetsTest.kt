@@ -27,11 +27,13 @@ import app.alarmswitch.core.week
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.Widgets
+import app.alarmswitch.widget.rehearse
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -46,6 +48,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
@@ -237,6 +240,8 @@ class WidgetsTest {
         val all = Kind.entries.map { place(it) }
         val views = mutableListOf<Pair<Int, RemoteViews>>()
         PhoneWidgets.shows = { id, picture -> views += id to picture.sent() }
+        // The app finds out on another thread whether this phone plays films at all.
+        assertTrue(Widgets.canMove(night.app))
         thread { night.alarms.switch(false) }.join()
         views.forEach { (id, picture) -> placed[id]!!.draw(picture) }
         assertTrue(all.all { it.moves })
@@ -370,8 +375,64 @@ class WidgetsTest {
 
     @Test
     fun `on a phone without films, the new picture is there all the same`() {
-        PhoneFilms.makes = false
+        PhoneFilms.trouble = NoSuchMethodError("What film?")
         switchOffPlainly()
+    }
+
+    @Test
+    fun `on a phone that does not show films, too`() {
+        PhoneFilms.shows = false
+        switchOffPlainly()
+    }
+
+    @Test
+    fun `on a phone that gives up in the middle of a film, too`() {
+        PhoneFilms.plays = false
+        switchOffPlainly()
+    }
+
+    @Test
+    fun `on a phone where making a film ends the app, that happens once`() {
+        val widget = place(Kind.SUN)
+        PhoneFilms.trouble = StackOverflowError()
+        assertFailsWith<StackOverflowError> { night.event(Intent.ACTION_MY_PACKAGE_REPLACED) }
+        assertTrue(night.rings().isNotEmpty())
+        night.startApp()
+        switch(false)
+        switch(true)
+        assertFalse(widget.moves)
+        assertTrue(night.record().none { "failed" in it })
+    }
+
+    @Test
+    fun `each version of the app and of Android finds out by itself whether films can be played`() {
+        val widget = place(Kind.SUN)
+        night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
+        assertNull(night.alarms.memory.rehearsal!!.wrong)
+        // From now on it could not be found out any more.
+        PhoneFilms.shows = false
+        assertTrue(Widgets.canMove(night.app))
+        ShadowBuild.setFingerprint("The next Android")
+        assertFalse(Widgets.canMove(night.app))
+        PhoneFilms.shows = true
+        switch(false)
+        assertFalse(widget.moves)
+        ShadowBuild.setFingerprint("The one after it")
+        pass(3000)
+        switch(true)
+        assertTrue(widget.moves)
+    }
+
+    @Test
+    fun `films look right to the app on all kinds of phones`() {
+        for (screen in listOf("w411dp-h914dp-xxhdpi", "w360dp-h780dp-560dpi", "w448dp-h997dp-xhdpi", "w840dp-h900dp-hdpi")) {
+            for ((letters, time) in listOf(0.85f to "12", 1f to "24", 1.3f to "12", 2f to "24")) {
+                RuntimeEnvironment.setQualifiers(screen)
+                RuntimeEnvironment.setFontScale(letters)
+                Settings.System.putString(night.app.contentResolver, Settings.System.TIME_12_24, time)
+                assertNull(rehearse(night.app), "$screen, $letters")
+            }
+        }
     }
 
     @Test
