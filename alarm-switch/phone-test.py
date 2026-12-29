@@ -985,13 +985,16 @@ def install_it_now(apk, folder, allow_first):
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
     monday = set_the_alarms(apk)
 
-    def allow():
-        # Up to Android 16 it is a switch.
-        tap("Always allow|Allow from this source")
-        until("Android to allow it", lambda: ": allow" in shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES"), 10)
-        shot("4-allowed")
-        if "settings" in on_top():
-            shell("input keyevent KEYCODE_BACK")
+    def allowed():
+        return ": allow" in shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES")
+
+    def installed():
+        # If Android had to ask, it may want to hear it once more.
+        button = None if allow_first else find("Update|Install")
+        if button is not None:
+            shot("5-question-again")
+            touch(middle(button))
+        return version() == newer["code"]
 
     with published(folder) as newer:
         shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES default; input keyevent KEYCODE_HOME; sleep 1")
@@ -1001,23 +1004,21 @@ def install_it_now(apk, folder, allow_first):
         shot("3-ready")
         if allow_first:
             tap("Allow", scroll=True)
-            allow()
+            tap("Always allow")
+            until("Android to allow it", allowed)
+            shot("4-allowed")
+            shell("input keyevent KEYCODE_BACK")
             until("the app again", lambda: APP in on_top())
             shell("input swipe 200 500 200 1900 100")
         tap("Install now", scroll=True)
         if not allow_first:
-            until("Android's question", lambda: APP not in on_top(), 60)
-            time.sleep(1)
+            until("Android's question", lambda: find("Allow Alarm Switch to install apps\\?"), 60)
             shot("5-question")
-            if find("Settings") is not None:
-                tap("Settings")
-                allow()
-                time.sleep(1)
-                shot("5-question-again")
-            tap("Update|Install")
-        until("the new version", lambda: version() == newer["code"], 90, 3)
-    way = "" if allow_first else ", also if Android has to be asked on the way,"
+            tap("Always allow")
+        until("the new version", installed, 90, 3)
+    way = "" if allow_first else ", with Android asking on the way,"
     first_ring(monday, f"a tap on Install now{way} installs {newer['name']}, and Monday is still set")
+    make_sure("from now on it may update itself", allowed())
 
     def number():
         node = find(f"Version {newer['name']}")
