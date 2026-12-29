@@ -66,6 +66,9 @@ class WidgetsTest {
         val view = AppWidgetHostView(screen)
         var pictures = 0
 
+        /** The last one it was given. */
+        var film: RemoteViews? = null
+
         init {
             placed[id] = this
             val receiver = night.app.packageManager.getReceiverInfo(ComponentName(night.app, kind.provider), 0)
@@ -89,6 +92,7 @@ class WidgetsTest {
 
         fun draw(views: RemoteViews) {
             pictures++
+            if (views.isFilm) film = views
             view.updateAppWidget(views)
             pass(FRAME)
         }
@@ -163,23 +167,32 @@ class WidgetsTest {
     }
 
     @Test
-    fun `a film that is over does not go on asking to be drawn`() {
-        for (widget in Kind.entries.map { place(it) }) {
-            switch(false)
+    fun `a film asks to be drawn until it is over, and not once more`() {
+        for (widget in Kind.entries.map { place(it) }) for (on in listOf(false, true)) {
+            switch(on)
+            assertTrue(widget.moves)
+            // Once more from the start, because some of it has gone by already.
+            widget.view.updateAppWidget(widget.film)
+            pass(FRAME)
             fun View.all(): List<View> = listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
             val views = widget.view.all()
-            fun drawn(frames: Int) = (0 until frames).count {
+            var seen = widget.picture()
+            var pictures = 1
+            // What a phone does: it draws only what asks for it.
+            fun asks(): Boolean {
                 views.forEach { shadowOf(it).clearWasInvalidated() }
                 pass(FRAME)
-                widget.picture()
-                views.any { shadowOf(it).wasInvalidated() }
+                return views.any { shadowOf(it).wasInvalidated() }
             }
-            val all = (0 until 14).map { drawn(10) }
-            assertTrue(all[0] > 5)
-            assertEquals(0, all.last())
+            while (asks()) {
+                seen = widget.picture()
+                pictures++
+            }
+            // Between one and a half seconds and a little more.
+            assertTrue(pictures in 90..110, "$pictures pictures")
             pass(3000)
-            switch(true)
-            pass(3000)
+            assertFalse(widget.moves)
+            assertTrue(difference(seen, widget.picture()) < 13)
         }
     }
 
@@ -388,6 +401,46 @@ class WidgetsTest {
             }
         }
     }
+
+    @Test
+    fun `with a bit less room than the home screen has said, it is still the right picture`() {
+        // Two by two fields of an upright phone, and of one on its side.
+        val (upright, wide) = SizeF(138f, 256f) to SizeF(260f, 120f)
+        val widget = place(Kind.SUN, upright, wide)
+        for (size in listOf(upright, wide)) for (share in listOf(1f, 0.96f)) {
+            val real = SizeF(size.width, size.height * share)
+            widget.show(real)
+            val alone = place(Kind.SUN, size).also { it.show(real) }
+            assertEquals(0f, difference(alone.picture(), widget.picture()), "$real")
+        }
+    }
+
+    @Test
+    fun `with a bit less height, the sun is not cut off`() {
+        for (size in listOf(SizeF(376f, 256f), SizeF(260f, 120f))) {
+            val sun = place(Kind.SUN, size).picture()
+            // These rows are gone if the home screen gives it four percent less height than it has said.
+            for (y in 0 until (sun.height * 0.02f).toInt()) for (row in listOf(y, sun.height - 1 - y)) {
+                assertTrue((0 until sun.width).all { sun.getPixel(it, row) == sun.getPixel(0, 0) }, "$size, row $row")
+            }
+        }
+    }
+
+    @Test
+    fun `pictures for several sizes take no more memory than one of each`() {
+        val (upright, wide) = SizeF(376f, 210f) to SizeF(640f, 120f)
+        fun memory(kind: Kind, vararg sizes: SizeF): Int {
+            place(kind, *sizes)
+            return memory
+        }
+        PhoneWidgets.shows = { _, views -> memory = ReflectionHelpers.callInstanceMethod(views, "estimateMemoryUsage") }
+        for (kind in listOf(Kind.SWITCH, Kind.SUN)) {
+            assertTrue(memory(kind, upright) > 0)
+            assertEquals(memory(kind, upright) + memory(kind, wide), memory(kind, upright, wide))
+        }
+    }
+
+    private var memory = 0
 
     @Test
     fun `a tap while it still moves counts`() {

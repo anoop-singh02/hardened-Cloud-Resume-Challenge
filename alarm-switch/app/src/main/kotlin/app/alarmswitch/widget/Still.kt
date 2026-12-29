@@ -3,11 +3,13 @@ package app.alarmswitch.widget
 import android.content.Context
 import android.graphics.Matrix
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Region
 import android.graphics.RegionIterator
 import android.util.SizeF
+import android.view.Gravity
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
@@ -16,35 +18,40 @@ import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.core.graphics.PathParser
 import androidx.core.view.children
+import androidx.core.view.descendants
 import kotlin.math.roundToInt
 import org.xmlpull.v1.XmlPullParser
 
 /**
  * A widget as the home screen shows it when nothing moves, laid out here to see where everything
  * ends up. A film begins with one of these and ends with another, so the two cannot drift apart.
+ *
+ * The home screen may give it a little more or less room than it has said. So this also knows how
+ * everything moves with the size, see [pull].
  */
-internal class Still private constructor(private val sheet: Sheet, private val root: ViewGroup, private val part: ViewGroup) {
+internal class Still private constructor(private val sheet: Sheet, private val views: Views, private val part: ViewGroup) {
+    private val root get() = views.root
     val width get() = root.width.toFloat()
     val height get() = root.height.toFloat()
     val dp get() = root.resources.displayMetrics.density
 
-    /** Its shape, unless it is a sun. See widget_plate.xml. */
-    val plate: Path get() {
-        val round = root.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
-        return Path().apply { addRoundRect(0f, 0f, width, height, round, round, Path.Direction.CW) }
-    }
+    /** How round the corners of a widget are. See widget_plate.xml. */
+    val round get() = root.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
 
-    constructor(context: Context, sheet: Sheet, size: SizeF) : this(sheet, laidOut(context, sheet.views, size))
-    private constructor(sheet: Sheet, root: ViewGroup) : this(sheet, root, root)
+    constructor(context: Context, sheet: Sheet, size: SizeF) : this(sheet, Views(context, sheet.views, size))
+    private constructor(sheet: Sheet, views: Views) : this(sheet, views, views.root)
 
     /** The smaller sheets in it, each of which may have the same names in it. */
     val parts: List<Still> = sheet.parts.groupBy({ it.first }, { it.second }).flatMap { (id, sheets) ->
-        part.findViewById<ViewGroup>(id).children.toList().zip(sheets) { view, sheet -> Still(sheet, root, view as ViewGroup) }
+        part.findViewById<ViewGroup>(id).children.toList().zip(sheets) { view, sheet -> Still(sheet, views, view as ViewGroup) }
     }
 
-    /** What a finger hits, and where. No two places overlap: whatever lies on top has cut a hole into the rest. */
+    /**
+     * What a finger hits, and where. No two places overlap: whatever lies on top has cut a hole into the rest.
+     * What reaches an edge of the widget goes on beyond it, in case there is more room than the home screen has said.
+     */
     fun places(): List<Pair<Rect, Sheet.Button>> {
-        val free = Region(0, 0, root.width, root.height)
+        val free = Region(-BEYOND, -BEYOND, root.width + BEYOND, root.height + BEYOND)
         return buttons().asReversed().flatMap { (place, button) ->
             val left = RegionIterator(Region(free).apply { op(place, Region.Op.INTERSECT) })
             free.op(place, Region.Op.DIFFERENCE)
@@ -54,7 +61,14 @@ internal class Still private constructor(private val sheet: Sheet, private val r
 
     /** The lowest ones first. */
     private fun buttons(): List<Pair<Rect, Sheet.Button>> =
-        sheet.buttons.mapNotNull { (id, button) -> view<View>(id)?.let { place(it) to button } } + parts.flatMap { it.buttons() }
+        sheet.buttons.mapNotNull { (id, button) -> view<View>(id)?.let { beyond(views.place(it)) to button } } + parts.flatMap { it.buttons() }
+
+    private fun beyond(place: Rect) = Rect(
+        if (place.left <= 0) -BEYOND else place.left,
+        if (place.top <= 0) -BEYOND else place.top,
+        if (place.right >= root.width) root.width + BEYOND else place.right,
+        if (place.bottom >= root.height) root.height + BEYOND else place.bottom,
+    )
 
     /** One word of a text, as an outline that is in its place already. */
     class Word(val text: String, val outline: Path, val left: Float, val right: Float, val baseline: Float, val size: Float) {
@@ -69,9 +83,18 @@ internal class Still private constructor(private val sheet: Sheet, private val r
 
     fun box(id: Int): RectF? = view<View>(id)?.let(::box)
 
-    private fun box(view: View) = RectF(place(view))
+    private fun box(view: View) = RectF(views.place(view))
 
-    private fun place(view: View) = Rect(0, 0, view.width, view.height).also { root.offsetDescendantRectToMyCoords(view, it) }
+    /** How far each edge of a view moves for every pixel that the widget is wider or higher. */
+    fun pulls(id: Int): RectF = view<View>(id)?.let(views.pulls::get) ?: RectF()
+
+    /** The same for what is in the view: a text that begins at its left edge, or something in the middle. */
+    fun pull(id: Int): PointF {
+        val pulls = pulls(id)
+        val text = view<View>(id) as? TextView
+        val left = text != null && text.gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.LEFT
+        return PointF(if (left) pulls.left else pulls.centerX(), pulls.centerY())
+    }
 
     /** The colour of a text. */
     fun colour(id: Int): Int = view<TextView>(id)?.currentTextColor ?: 0
@@ -96,17 +119,40 @@ internal class Still private constructor(private val sheet: Sheet, private val r
         }
     }
 
-    companion object {
-        private fun laidOut(context: Context, views: RemoteViews, size: SizeF): ViewGroup {
+    /** All views of a widget, laid out for one [size]. */
+    private class Views(context: Context, views: RemoteViews, size: SizeF) {
+        val root = FrameLayout(context).apply { addView(views.apply(context, this)) }
+
+        val pulls: Map<View, RectF>
+
+        init {
             val density = context.resources.displayMetrics.density
             val width = (size.width * density).roundToInt()
             val height = (size.height * density).roundToInt()
-            return FrameLayout(context).apply {
-                addView(views.apply(context, this))
-                measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
-                layout(0, 0, width, height)
+            val wider = layOut(width + MORE, height)
+            val higher = layOut(width, height + MORE)
+            pulls = layOut(width, height).mapValues { (view, place) ->
+                fun pull(now: Int, larger: Int) = (larger - now) / MORE.toFloat()
+                val (x, y) = wider.getValue(view) to higher.getValue(view)
+                RectF(pull(place.left, x.left), pull(place.top, y.top), pull(place.right, x.right), pull(place.bottom, y.bottom))
             }
         }
+
+        /** Says where every view is when the widget has this size. */
+        private fun layOut(width: Int, height: Int): Map<View, Rect> {
+            root.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            root.layout(0, 0, width, height)
+            return root.descendants.associateWith(::place)
+        }
+
+        fun place(view: View) = Rect(0, 0, view.width, view.height).also { root.offsetDescendantRectToMyCoords(view, it) }
+    }
+
+    companion object {
+        /** By how many pixels it grows to see what moves. Seven days can share this, or two halves. */
+        private const val MORE = 56
+
+        private const val BEYOND = 2000
 
         val WORD = Regex("""\S+""")
         val LETTER = Regex("""\S""")

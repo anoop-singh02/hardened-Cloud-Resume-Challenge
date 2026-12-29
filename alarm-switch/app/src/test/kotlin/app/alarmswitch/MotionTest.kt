@@ -66,6 +66,7 @@ class MotionTest {
     private val off = book.switchOff(evening, NEW_YORK).at(evening)
     private val keptOff = book.switchOff(evening, NEW_YORK).keepOff(evening).at(evening)
     private val setsOff = book.setEnabled(book.sets.single().id, false, evening, NEW_YORK).at(evening)
+    private val later = book.save(book.sets.single().copy(start = 7 * 60), evening, NEW_YORK).at(evening)
     private val empty = Book().at(evening)
 
     private val strip = SizeF(376f, 96f)
@@ -82,10 +83,11 @@ class MotionTest {
         layout(0, 0, width, height)
     }
 
-    private fun still(drawing: WidgetDrawing, size: SizeF): Bitmap {
+    /** The [size] is what the home screen has said, and [real] is what it does. */
+    private fun still(drawing: WidgetDrawing, size: SizeF, real: SizeF = size): Bitmap {
         val host = FrameLayout(context)
         host.addView(drawing.draw(size).views.apply(context, host))
-        return host.laidOut(size).picture()
+        return host.laidOut(real).picture()
     }
 
     /** By the clock that the engine looks at, which stands still in a test until somebody moves it. */
@@ -126,6 +128,7 @@ class MotionTest {
         val film = after.film(before, size, now)
         val pictures = play(film, size, listOf(0, 80, 160, 240, 320, 400, 500, 600, 750, 1000, 1700))
         val (start, end) = listOf(before, after).map { still(it, size) }
+        assertTrue(difference(start, end) > 5, "Nothing changes")
         sheet(name, listOf(start) + pictures + end, columns)
         assertTrue(pictures.all { it.getPixel(0, 0) == 0 && it.getPixel(it.width - 1, it.height - 1) == 0 }, "It has corners")
         assertAlike(start, pictures.first(), "It begins with something else")
@@ -145,6 +148,7 @@ class MotionTest {
         film("strip-kept", off, keptOff, strip)
         film("strip-first", empty, on, strip)
         film("strip-sets-off", on, setsOff, strip)
+        film("strip-later", on, later, strip)
     }
 
     @Test
@@ -168,7 +172,7 @@ class MotionTest {
         film("sun-off", on, off, round, 6, Kind.SUN)
         film("sun-kept", off, keptOff, round, 6, Kind.SUN)
         film("sun-first", empty, on, round, 6, Kind.SUN)
-        film("sun-later", on, book.save(MORNING.copy(start = 7 * 60), evening, NEW_YORK).at(evening), round, 6, Kind.SUN)
+        film("sun-later", on, later, round, 6, Kind.SUN)
         film("sun-small", off, on, SizeF(80f, 80f), 6, Kind.SUN)
     }
 
@@ -181,6 +185,28 @@ class MotionTest {
         film("week-kept", on, keptOff, strip, 2, Kind.WEEK)
         film("week-tall", keptOff, on, tall, 3, Kind.WEEK)
         film("week-midnight", on, book.at(june(8, 0, 0)), strip, 2, Kind.WEEK)
+        film("week-later", on, later, strip, 2, Kind.WEEK)
+    }
+
+    @Test
+    fun `a film fits although the home screen was wrong about the size`() {
+        // At these sizes the lines of a text do not break in another place when there is a little less room.
+        val kinds = listOf(
+            Kind.SWITCH to strip, Kind.SWITCH to tall, Kind.SWITCH to SizeF(200f, 170f), Kind.SWITCH to tiny,
+            Kind.SUN to round, Kind.WEEK to strip, Kind.WEEK to tall,
+        )
+        // A plain Android 17 gives four percent less height than it has said.
+        for ((kind, size) in kinds) for ((wider, higher) in listOf(0f to -9f, -7f to 0f, 0f to 60f)) {
+            val real = SizeF(size.width + wider, size.height + higher)
+            val stills = listOf(on, off, keptOff).associateWith { kind.drawing(context, it, palette) to still(kind.drawing(context, it, palette), size, real) }
+            for ((from, to) in listOf(on to off, off to on, on to keptOff)) {
+                val (before, start) = stills.getValue(from)
+                val (after, end) = stills.getValue(to)
+                fun shown(secondsAgo: Long) = play(after.film(before, size, now.minusSeconds(secondsAgo)), real, listOf(0)).single()
+                assertAlike(start, shown(secondsAgo = 0), "It begins with something else: $kind, $size, but really $real")
+                assertAlike(end, shown(secondsAgo = 60), "It ends with something else: $kind, $size, but really $real")
+            }
+        }
     }
 
     /** Views that can be touched. [tapped] is told what that does. */

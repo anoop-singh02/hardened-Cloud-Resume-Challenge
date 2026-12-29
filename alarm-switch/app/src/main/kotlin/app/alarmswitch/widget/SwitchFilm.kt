@@ -34,6 +34,7 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
         val before = Look(from, size)
         val after = Look(to, size)
         return film(after.still, if (flips) 1.5f else 1.2f, since) {
+            canvas.clipPath(plate)
             if (flips) flip(before, after) else change(before, after)
         }
     }
@@ -53,30 +54,33 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
         val icon = still.box(R.id.icon)
 
         /** What there is to tap besides the plate, and what it looks like. If two are equal, they look the same. */
-        val button: Any? = toggle ?: pill(R.id.pill) ?: icon?.let { Icon(it, drawing.icon) }
+        val button: Button? = toggle ?: pill(R.id.pill) ?: icon?.let { Icon(it, drawing.icon) }
         val offer: Pill? = pill(R.id.keep_off)
 
         private fun pill(id: Int) = still.box(id)?.let { Pill(id, it, still.words(id).map { word -> word.text }, still.ground(id), still.colour(id)) }
 
         /** Where the light comes from. */
-        val lamp: Pair<Float, Float>? = when (button) {
-            is Toggle -> button.knob to button.box.centerY()
-            is Pill -> button.box.centerX() to button.box.centerY()
-            is Icon -> button.box.centerX() to button.box.centerY()
-            else -> null
-        }
+        val lamp: Pair<Float, Float>? = button?.run { (if (this is Toggle) knob else box.centerX()) to box.centerY() }
     }
 
-    private inner class Toggle(val box: RectF, val on: Boolean) {
+    private sealed interface Button {
+        val id: Int
+        val box: RectF
+    }
+
+    private inner class Toggle(override val box: RectF, val on: Boolean) : Button {
+        override val id get() = R.id.toggle
         val knob = if (on) box.right - box.height() / 2 else box.left + box.height() / 2
         val radius = box.height() / 2 - 5 * DP
         override fun equals(other: Any?) = other is Toggle && other.box == box && other.on == on
         override fun hashCode() = box.hashCode()
     }
 
-    private data class Pill(val id: Int, val box: RectF, val words: List<String>, val ground: Int, val ink: Int)
+    private data class Pill(override val id: Int, override val box: RectF, val words: List<String>, val ground: Int, val ink: Int) : Button
 
-    private data class Icon(val box: RectF, val drawing: Int)
+    private data class Icon(override val box: RectF, val drawing: Int) : Button {
+        override val id get() = R.id.icon
+    }
 
     // Between dark and lit
 
@@ -84,10 +88,8 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
         val lamp = Lamp(this, before, after)
         val (dark, lit) = if (after.lit) before to after else after to before
         world(dark, dark === after, lamp)
-        canvas.save {
-            clipPath(circle(lamp.x, lamp.y.rf, lamp.radius))
-            world(lit, lit === after, lamp)
-        }
+        val source = if (after.button != null) after else before
+        around(source.still, source.button?.id ?: 0, lamp.x, with(canvas) { lamp.y.rf }, lamp.radius) { world(lit, lit === after, lamp) }
     }
 
     /** The knob on its way, and the circle of light around it. */
@@ -141,20 +143,22 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
             if (arrives) (spring(max(0f, at - 0.05f), 0.6f, 0.22f) * (top - floor) + floor).toFloat()
             else (ease(max(0f, at - 0.24f), 0.26f, Ease.BOTH) * (floor - top) + top).toFloat()
         }
-        stairs(look, tops)
+        stretched { stairs(look, tops) }
 
         when (val button = look.button) {
-            is Toggle -> toggle(look, button, lamp.left, lamp.right)
+            is Toggle -> inside(look.still, button.id) { toggle(look, button, lamp.left, lamp.right) }
             null -> Unit
             else -> button(look, button)
         }
         look.offer?.let { button(look, it) }
 
-        for (id in TEXTS) for (word in look.still.words(id)) {
-            colour(look.still.colour(id))
-            if (!arrives) { drawPath(path(word.outline)); continue }
-            val at = max(0f, lamp.reaches(word.middle, word.baseline - word.size / 3) - 0.06f)
-            rising(word, spring(at, 0.55f, 0.14f))
+        for (id in TEXTS) inside(look.still, id) {
+            for (word in look.still.words(id)) {
+                colour(look.still.colour(id))
+                if (!arrives) { drawPath(path(word.outline)); continue }
+                val at = max(0f, lamp.reaches(word.middle, word.baseline - word.size / 3) - 0.06f)
+                rising(word, spring(at, 0.55f, 0.14f))
+            }
         }
     }
 
@@ -162,10 +166,13 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
 
     private fun Film.change(before: Look, after: Look) = with(canvas) {
         fill(after.ground)
-        steps(before, after)
+        stretched { steps(before, after) }
         swap(before, after, before.button, after.button)
         swap(before, after, before.offer, after.offer)
-        for (id in TEXTS) text(before.still, after.still, id)
+        for (id in TEXTS) {
+            val shows = listOf(after.still, before.still).find { it.box(id) != null } ?: continue
+            inside(shows, id) { text(before.still, after.still, id) }
+        }
     }
 
     private fun Film.steps(before: Look, after: Look) = with(canvas) {
@@ -190,24 +197,18 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
     }
 
     /** One button makes way for another, which opens up from its middle. */
-    private fun Film.swap(before: Look, after: Look, old: Any?, new: Any?) = with(canvas) {
+    private fun Film.swap(before: Look, after: Look, old: Button?, new: Button?) = with(canvas) {
         if (old == new) { if (new != null) button(after, new); return@with }
         if (old != null) button(before, old)
-        val middle = (new ?: old)!!.box
+        val (look, button) = if (new != null) after to new else before to old!!
+        val middle = button.box
         val reach = hypot(max(middle.width(), old?.box?.width() ?: 0f), middle.height()) / 2 + 2 * DP
         val opens = ease(0.08f, 0.5f, Ease.BOTH) * reach + 0.5f
-        save {
-            clipPath(circle(middle.centerX().rf, middle.centerY().rf, opens.flush()))
+        around(look.still, button.id, middle.centerX().rf, middle.centerY().rf, opens) {
             fill(after.ground)
-            stairs(after, after.heights.map { after.height * (1 - it) })
+            stretched { stairs(after, after.heights.map { after.height * (1 - it) }) }
             if (new != null) button(after, new)
         }
-    }
-
-    private val Any.box: RectF get() = when (this) {
-        is Toggle -> box
-        is Pill -> box
-        else -> (this as Icon).box
     }
 
     // Parts
@@ -241,18 +242,18 @@ internal class SwitchFilm(private val context: Context, private val from: Switch
             }
         }
 
-    private fun Film.button(look: Look, button: Any) = with(canvas) {
+    private fun Film.button(look: Look, button: Button) = inside(look.still, button.id) {
         when (button) {
-            is Toggle -> toggle(look, button, (button.knob - button.radius).rf, (button.knob + button.radius).rf)
+            is Toggle -> with(canvas) { toggle(look, button, (button.knob - button.radius).rf, (button.knob + button.radius).rf) }
             is Pill -> {
                 colour(button.ground)
                 pill(button.box)
                 colour(button.ink)
-                look.still.words(button.id).forEach { drawPath(path(it.outline)) }
+                look.still.words(button.id).forEach { canvas.drawPath(path(it.outline)) }
             }
             is Icon -> {
                 colour(if (look.lit) look.drawing.palette.ink else look.drawing.palette.moon)
-                context.outlines(button.drawing, button.box).forEach { drawPath(path(it.path)) }
+                context.outlines(button.drawing, button.box).forEach { canvas.drawPath(path(it.path)) }
             }
         }
     }

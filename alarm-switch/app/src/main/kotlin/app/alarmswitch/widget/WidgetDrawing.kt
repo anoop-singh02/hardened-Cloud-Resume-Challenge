@@ -3,6 +3,7 @@ package app.alarmswitch.widget
 import android.app.PendingIntent
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
 import android.widget.RemoteViews
@@ -25,6 +26,11 @@ internal abstract class WidgetDrawing(protected val context: Context, val scene:
 
     protected fun sheet(layout: Int, fill: Sheet.() -> Unit): Sheet =
         Sheet(RemoteViews(context.packageName, layout)).apply(fill)
+
+    private val pictures = mutableMapOf<Any, Bitmap>()
+
+    /** A picture that is made only once. A widget may use it several times, but Android limits how much memory all of them take. */
+    protected fun once(what: Any, make: () -> Bitmap): Bitmap = pictures.getOrPut(what, make)
 }
 
 /** A layout of a widget, to be filled in. It remembers what a tap does, because a film has to do the same. */

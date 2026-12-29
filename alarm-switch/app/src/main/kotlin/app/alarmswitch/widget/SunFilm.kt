@@ -26,9 +26,12 @@ internal class SunFilm(private val context: Context, private val from: SunDrawin
     fun at(size: SizeF, since: Instant): RemoteViews {
         val before = Look(from, size)
         val after = Look(to, size)
-        return film(after.still, if (from.shines != to.shines) 1.6f else 1.2f, since, shape = after.sun.sky) {
-            fill(to.palette.off)
-            if (from.shines != to.shines) eclipse(before, after) else change(before, after)
+        return film(after.still, if (from.shines != to.shines) 1.6f else 1.2f, since) {
+            inside(after.still, R.id.flip) {
+                canvas.clipPath(path(after.sun.sky))
+                fill(to.palette.off)
+                if (from.shines != to.shines) eclipse(before, after) else change(before, after)
+            }
         }
     }
 

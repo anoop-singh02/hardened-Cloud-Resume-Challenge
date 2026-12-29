@@ -106,7 +106,7 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette) :
 
     private fun plate(layout: Int, size: SizeF, fill: Sheet.() -> Unit) = sheet(layout) {
         ground(android.R.id.background, ground)
-        views.setImageViewBitmap(R.id.stairs, stairs(size))
+        views.setImageViewBitmap(R.id.stairs, once(size) { stairs(size) })
         button(android.R.id.background, openApp(context))
         fill()
     }

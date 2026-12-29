@@ -42,7 +42,8 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         SunFilm(context, before as SunDrawing, this).at(size, since)
 
     override fun draw(size: SizeF): Sheet = sheet(R.layout.widget_sun) {
-        val width = min(size.width, size.height)
+        // The home screen may give it a little less height than it has said, and a circle must not be cut off.
+        val width = min(size.width, size.height * 0.96f)
         fun box(id: Int, w: Float, h: Float) {
             views.setViewLayoutWidth(id, w * width, COMPLEX_UNIT_DIP)
             views.setViewLayoutHeight(id, h * width, COMPLEX_UNIT_DIP)
@@ -54,7 +55,7 @@ internal class SunDrawing(context: Context, scene: Scene, palette: Palette) : Wi
         // The words keep clear of the moon.
         val aside = if (shines) 0f else 2 * Sun.SHADE_X * width * context.resources.displayMetrics.density
         views.setViewPadding(R.id.words, aside.roundToInt(), 0, 0, 0)
-        views.setImageViewBitmap(R.id.stairs, picture(width))
+        views.setImageViewBitmap(R.id.stairs, once(width) { picture(width) })
 
         val (above, word, below) = words()
         // Between a finger and a thumb there is only room for one word.

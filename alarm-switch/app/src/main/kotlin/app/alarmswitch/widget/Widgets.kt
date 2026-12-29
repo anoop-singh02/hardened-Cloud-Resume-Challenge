@@ -118,9 +118,15 @@ internal object Widgets {
         SDK_INT >= BAKLAVA && RemoteViews.DrawInstructions.getSupportedVersion() >= FILM_VERSION &&
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0
 
-    /** For the home screen to choose from, depending on how the phone is held. */
-    private fun WidgetDrawing.still(sizes: List<SizeF>): RemoteViews =
-        if (sizes.size == 1) draw(sizes[0]).views else RemoteViews(sizes.associateWith { draw(it).views })
+    /**
+     * For the home screen to choose from, depending on how the phone is held. It takes the largest one that
+     * fits. But there may be a little less room than it has said, and then none of them would, and it would
+     * take whichever is the smallest. So each of them also claims to be a little smaller than it is.
+     */
+    private fun WidgetDrawing.still(sizes: List<SizeF>): RemoteViews {
+        if (sizes.size == 1) return draw(sizes[0]).views
+        return RemoteViews(sizes.associate { SizeF(it.width * 0.88f, it.height * 0.88f) to draw(it).views } + sizes.associateWith { draw(it).views })
+    }
 
     /** The size that can be seen right now. A film comes in one size only. */
     private fun seen(context: Context, sizes: List<SizeF>): SizeF {
@@ -180,5 +186,5 @@ internal object Widgets {
     /** Every size the home screen may show this widget at, such as upright and on its side. */
     private fun AppWidgetManager.sizes(id: Int, kind: Kind): List<SizeF> =
         getAppWidgetOptions(id).getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java).orEmpty()
-            .filter { it.width > 0 && it.height > 0 }.distinct().take(16).ifEmpty { listOf(kind.usualSize) }
+            .filter { it.width > 0 && it.height > 0 }.distinct().take(8).ifEmpty { listOf(kind.usualSize) }
 }

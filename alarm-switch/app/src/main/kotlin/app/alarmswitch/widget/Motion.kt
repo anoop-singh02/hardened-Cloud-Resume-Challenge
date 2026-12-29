@@ -13,6 +13,7 @@ import androidx.compose.remote.creation.dsl.RcAnimationCurve
 import androidx.compose.remote.creation.dsl.RcCanvas
 import androidx.compose.remote.creation.dsl.RcCanvasScope
 import androidx.compose.remote.creation.dsl.RcFloat
+import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcPath
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcProfileFlags
@@ -20,6 +21,8 @@ import androidx.compose.remote.creation.dsl.RcTimeAttr
 import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.clamp
 import androidx.compose.remote.creation.dsl.ifElse
+import androidx.compose.remote.creation.dsl.max
+import androidx.compose.remote.creation.dsl.min
 import androidx.compose.remote.creation.dsl.minus
 import androidx.compose.remote.creation.dsl.plus
 import androidx.compose.remote.creation.modifiers.RecordingModifier
@@ -36,13 +39,13 @@ import kotlin.math.sqrt
  *
  * It is a drawing that the home screen plays by itself: written here, sent there as bytes, and nothing
  * of this app runs while it plays. Android wants such a drawing to be the whole widget. It cannot be
- * put on top of anything, so it has to have the right [shape] and buttons of its own.
+ * put on top of anything, so it has to [draw] its own shape, and it has buttons of its own.
  *
  * It lasts [seconds] and comes to rest, after which it costs nothing. The home screen may load it again
  * much later, for example after a restart. What happened at [since] is old news then, so it starts at the end.
  */
 @RequiresApi(BAKLAVA)
-internal fun film(end: Still, seconds: Float, since: Instant, shape: Path = end.plate, draw: Film.() -> Unit): RemoteViews {
+internal fun film(end: Still, seconds: Float, since: Instant, draw: Film.() -> Unit): RemoteViews {
     val places = end.places()
     val writer = RemoteComposeWriter(PLAYER.profile, HTag(Header.DOC_WIDTH, end.width.toInt()), HTag(Header.DOC_HEIGHT, end.height.toInt()))
     places.forEachIndexed { i, (place, button) ->
@@ -50,13 +53,7 @@ internal fun film(end: Still, seconds: Float, since: Instant, shape: Path = end.
     }
     writer.root {
         writer.startCanvas(RecordingModifier().fillMaxSize())
-        RcCanvas(writer) {
-            // The home screen has the last word on the size.
-            scale(width / end.width, height / end.height)
-            val film = Film(this, end, seconds, since)
-            clipPath(film.path(shape))
-            film.draw()
-        }
+        RcCanvas(writer) { Film(this, end, seconds, since).draw() }
         writer.endCanvas()
     }
     return RemoteViews(RemoteViews.DrawInstructions.Builder(listOf(writer.encodeToByteArray())).build()).apply {
@@ -73,6 +70,62 @@ private const val OLD_NEWS_SECONDS = 30f
 
 internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: Float, since: Instant) {
     val dp = end.dp
+
+    // How large the widget is, and how much larger than the home screen has said. That can be less than nothing.
+    private val width = canvas.width
+    private val height = canvas.height
+    private val wider = (width - end.width).flush()
+    private val higher = (height - end.height).flush()
+
+    /** One, unless it is larger. */
+    private val growth = max(max(width / end.width, height / end.height), 1f).flush()
+
+    /** The shape of a widget. */
+    val plate: RcPath get() = with(canvas) { outline(Box(0f.rf, 0f.rf, width, height), end.round.rf) }
+
+    /** A box whose edges move with the size of the widget. */
+    class Box(val left: RcFloat, val top: RcFloat, val right: RcFloat, val bottom: RcFloat) {
+        val x: RcFloat by lazy { ((left + right) * 0.5f).flush() }
+        val y: RcFloat by lazy { ((top + bottom) * 0.5f).flush() }
+        val width: RcFloat by lazy { (right - left).flush() }
+        val height: RcFloat by lazy { (bottom - top).flush() }
+
+        /** For ends that are as round as can be. */
+        val round: RcFloat by lazy { (min(width, height) * 0.5f).flush() }
+    }
+
+    /** Where a view really is. */
+    fun box(still: Still, id: Int): Box = with(canvas) {
+        val said = still.box(id) ?: RectF()
+        val pulls = still.pulls(id)
+        Box(right(said.left.rf, pulls.left), down(said.top.rf, pulls.top), right(said.right.rf, pulls.right), down(said.bottom.rf, pulls.bottom))
+    }
+
+    private fun right(from: RcFloat, pull: Float) = if (pull == 0f) from else (wider * pull + from).flush()
+    private fun down(from: RcFloat, pull: Float) = if (pull == 0f) from else (higher * pull + from).flush()
+
+    /** Draws what is in a view, where that really is. */
+    fun inside(still: Still, id: Int, draw: () -> Unit) {
+        val pull = still.pull(id)
+        if (pull.x == 0f && pull.y == 0f) return draw()
+        canvas.save {
+            translate(wider * pull.x, higher * pull.y)
+            draw()
+        }
+    }
+
+    /** Draws something that fills the widget. */
+    fun stretched(draw: () -> Unit) = canvas.save {
+        scale(width / end.width, height / end.height)
+        draw()
+    }
+
+    /** Draws only what is inside of a circle around a point in a view. If it covers the widget, it does so at any size. */
+    fun around(still: Still, id: Int, x: RcFloat, y: RcFloat, radius: RcFloat, draw: () -> Unit) = canvas.save {
+        val pull = still.pull(id)
+        clipPath(circle(right(x, pull.x), down(y, pull.y), (radius * growth).flush()))
+        draw()
+    }
 
     /** The time since the film appeared. It stops at its end. */
     private val clock: RcFloat = with(canvas) {
@@ -109,6 +162,28 @@ internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: 
         }
     }
 
+    /** A box with round corners. */
+    fun outline(box: Box, round: RcFloat = box.round): RcPath {
+        val (left, top) = box.left.toFloat() to box.top.toFloat()
+        val (right, bottom) = box.right.toFloat() to box.bottom.toFloat()
+        val (fromLeft, fromTop) = (box.left + round).toFloat() to (box.top + round).toFloat()
+        val (toRight, toBottom) = (box.right - round).toFloat() to (box.bottom - round).toFloat()
+        // With this weight it is a quarter of a circle.
+        val quarter = sqrt(0.5f)
+        return canvas.remotePathData {
+            moveTo(fromLeft, top)
+            lineTo(toRight, top)
+            conicTo(right, top, right, fromTop, quarter)
+            lineTo(right, toBottom)
+            conicTo(right, bottom, toRight, bottom, quarter)
+            lineTo(fromLeft, bottom)
+            conicTo(left, bottom, left, toBottom, quarter)
+            lineTo(left, fromTop)
+            conicTo(left, top, fromLeft, top, quarter)
+            close()
+        }
+    }
+
     /** The outline of a circle, whose middle and size may change while the film runs. */
     fun circle(x: RcFloat, y: RcFloat, radius: RcFloat): RcPath {
         fun h(by: Float) = (radius * by + x).toFloat()
@@ -124,14 +199,28 @@ internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: 
         }
     }
 
-    /** Paints over everything. */
+    /** Paints over everything, however large that is. */
     fun fill(colour: Int) {
         colour(colour)
-        canvas.drawRect(0f, 0f, end.width, end.height)
+        canvas.drawRect(-end.width, -end.height, 2 * end.width, 2 * end.height)
     }
 
     /** A box with round ends. */
     fun pill(box: RectF) = canvas.drawRoundRect(box.left, box.top, box.right, box.bottom, box.height() / 2, box.height() / 2)
+
+    fun pill(box: Box) = canvas.drawRoundRect(box.left, box.top, box.right, box.bottom, box.round, box.round)
+
+    /** Only a line around it, on the inside. */
+    fun line(box: Box, thick: Float) = with(canvas) {
+        val half = thick / 2
+        val round = box.round - half
+        paint {
+            style(RcPaintStyle.Stroke)
+            strokeWidth(thick)
+        }
+        drawRoundRect(box.left + half, box.top + half, box.right - half, box.bottom - half, round, round)
+        paint { style(RcPaintStyle.Fill) }
+    }
 
     fun colour(colour: Int, strength: RcFloat? = null) = canvas.paint {
         color(colour)
