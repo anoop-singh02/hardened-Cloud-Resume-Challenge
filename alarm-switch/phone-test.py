@@ -1049,6 +1049,14 @@ def install_it_now(apk, folder, allow_first):
     def allowed():
         return ": allow" in shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES")
 
+    def always_allow():
+        # Android's own page misses a tap while it is still sliding in. Whoever sees that taps once more.
+        if allowed():
+            return True
+        button = find("Always allow")
+        if button is not None:
+            touch(middle(button))
+
     def installed():
         # If Android had to ask, it may want to hear it once more.
         button = None if allow_first else find("Update|Install")
@@ -1065,8 +1073,7 @@ def install_it_now(apk, folder, allow_first):
         shot("3-ready")
         if allow_first:
             follow_the_hint("Allow")
-            tap("Always allow")
-            until("Android to allow it", allowed)
+            until("Android to allow it", always_allow)
             shot("4-allowed")
             shell("input keyevent KEYCODE_BACK")
             until("the app again", lambda: APP in on_top())
@@ -1075,7 +1082,7 @@ def install_it_now(apk, folder, allow_first):
         if not allow_first:
             until("Android's question", lambda: find("Allow Alarm Switch to install apps\\?"), 60)
             shot("5-question")
-            tap("Always allow")
+            until("Android to allow it", always_allow)
         until("the new version", installed, 90, 3)
     older = json.loads((apk.parent / "latest.json").read_text())["name"]
     way = "" if allow_first else ", with Android asking on the way,"
