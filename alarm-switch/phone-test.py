@@ -150,7 +150,7 @@ def tap(pattern, scroll=False, hold=0):
     def look():
         nonlocal before
         node = find(pattern)
-        place = node and middle(node)
+        place = None if node is None else middle(node)
         # Further down it may be covered by the phone's own buttons, unless the page ends there and stays where it is.
         if scroll and (place is None or place[1] > 2150 and place != before):
             before = place
