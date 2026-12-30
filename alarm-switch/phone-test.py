@@ -145,11 +145,16 @@ def find(pattern, anywhere=False):
 
 def tap(pattern, scroll=False, hold=0):
     """Taps what says [pattern], or keeps a finger on it for [hold] milliseconds. Returns where that was."""
+    before = None
+
     def look():
+        nonlocal before
         node = find(pattern)
-        # Further down it is covered by the phone's own buttons.
-        if scroll and (node is None or middle(node)[1] > 2150):
-            shell("input swipe 200 900 200 500 400")
+        place = node and middle(node)
+        # Further down it may be covered by the phone's own buttons, unless the page ends there and stays where it is.
+        if scroll and (place is None or place[1] > 2150 and place != before):
+            before = place
+            shell("input swipe 200 900 200 500 400; sleep 1")
             return None
         return node
 
@@ -279,8 +284,11 @@ def main_screen():
             shell("input keyevent KEYCODE_BACK; sleep 1")
             left.append(seen)
             return False
-        # Up to version 1.2 there was no More, as everything was on this page.
-        return "More" in seen or "Settings" in seen
+        # Up to version 1.2 there was no More, as everything was on this page. Its top may be out of sight.
+        if "More" in seen or "Settings" in seen:
+            return True
+        if seen and APP in on_top():
+            shell("input swipe 500 700 500 1900 150")
 
     until("the main screen", look)
     return len(left)
@@ -997,7 +1005,7 @@ def a_morning_with_them(monday):
 def come_from_the_last_version(folder, monday):
     add_the_widget()
     open_page("Settings")
-    until("the settings", lambda: find("Updates"))
+    until("the settings", lambda: find("Back"))
     go_home()
     time.sleep(4)
     shot("1-before")
@@ -1063,7 +1071,6 @@ def install_it_now(apk, folder, allow_first):
             shell("input keyevent KEYCODE_BACK")
             until("the app again", lambda: APP in on_top())
             main_screen()
-            shell("input swipe 200 500 200 1900 100")
         tap("Install now", scroll=True)
         if not allow_first:
             until("Android's question", lambda: find("Allow Alarm Switch to install apps\\?"), 60)
