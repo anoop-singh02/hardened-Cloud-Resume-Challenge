@@ -48,6 +48,58 @@ fun Book.finish(now: Instant, zone: ZoneId): Book {
     return finish(latest, zone, now)
 }
 
+/**
+ * Has the alarms that the switch shows begin at [at] instead, on that date only. If they were off, they are on
+ * after this. The last one stays where it is, unless it would end up before the first.
+ */
+fun Book.startAt(at: Instant, now: Instant, zone: ZoneId): Book {
+    val runs = look(now, zone).left?.runs ?: return this
+    fun usual(run: RunKey) = momentOf(run.date, set(run.setId)!!.start, zone)
+    val earliest = runs.minBy(::usual)
+    return runs.fold(this) { book, run -> book.start(run, if (run == earliest) at else maxOf(at, usual(run)), now, zone) }
+}
+
+private fun Book.start(run: RunKey, at: Instant, now: Instant, zone: ZoneId): Book {
+    val set = set(run.setId)!!
+    val local = at.atZone(zone).toLocalDateTime()
+    val minute = Duration.between(run.date.atStartOfDay(), local).toMinutes().toInt()
+    // It rings on no other date, so this is its time from now on.
+    if (run.date == set.onceOn) {
+        val moved = set.movedTo(minute).copy(start = Math.floorMod(minute, MINUTES_PER_DAY), onceOn = local.toLocalDate())
+        return on(run).replace(moved).copy(extras = extras - run)
+    }
+    val start = if (at == set.on(run.date, zone).firstOrNull()?.at) set.start else minute
+    // What was off when its time came must not count as on because of this.
+    val since = minOf(now.toEpochMilli(), offSince(run) ?: Long.MAX_VALUE)
+    val begun = alarmsOf(run, zone).any { it.at.toEpochMilli() <= since }
+    val before = if (begun) moves else moves.filterNot { it.run == run }
+    return on(run).copy(moves = if (begun || start != set.start) before + Move(run, start, since) else before)
+}
+
+/** The same alarms with the first one at [start], in minutes after the midnight that the date begins with. */
+internal fun AlarmSet.movedTo(start: Int): AlarmSet {
+    if (start == this.start) return this
+    val last = this.start + length
+    val end = if (length == 0 || start > last) start + length else last
+    return copy(start = start, end = Math.floorMod(end, MINUTES_PER_DAY), leftOut = leftOut - Math.floorMod(start, MINUTES_PER_DAY))
+}
+
+/** Since when [run] has been off, if it is. */
+private fun Book.offSince(run: RunKey): Long? = listOfNotNull(
+    skips.firstOrNull { it.run == run }?.sinceMillis,
+    pause?.takeIf { it.covers(run.date) }?.sinceMillis,
+).minOrNull()
+
+private fun Book.on(run: RunKey): Book = backBy(run.date).run { copy(skips = skips.filterNot { it.run == run }, again = null) }
+
+/** The moment at which a clock shows [minute], as close to [at] as it makes sense: on the same day, or near midnight. */
+fun momentNear(at: Instant, minute: Int, zone: ZoneId): Instant {
+    val local = at.atZone(zone).toLocalDateTime()
+    val sameDay = local.toLocalDate().atStartOfDay().plusMinutes(minute.toLong())
+    val near = listOf(sameDay.minusDays(1), sameDay.plusDays(1)).firstOrNull { Duration.between(local, it).abs() < Duration.ofHours(6) }
+    return (near ?: sameDay).atZone(zone).toInstant()
+}
+
 /** Rings [current] once more after [minutes]. */
 fun Book.ringAgain(current: Occurrence, minutes: Int, now: Instant): Book =
     copy(again = Again(current.run, current.slot.index, now.plus(Duration.ofMinutes(minutes.toLong())).toEpochMilli()))
@@ -109,20 +161,28 @@ fun Book.setEnabled(id: Int, enabled: Boolean, now: Instant, zone: ZoneId): Book
     again = again?.takeUnless { !enabled && it.run.setId == id },
 )
 
-/** Adds [set], or replaces the one with the same id. */
+/**
+ * Adds [set], or replaces the one with the same id. New times are for every date. Whoever was up already and
+ * now sets a time that is still to come is going back to sleep, so then today's alarms are on again.
+ */
 fun Book.save(set: AlarmSet, now: Instant, zone: ZoneId): Book {
     val times = set.slots().mapTo(HashSet()) { it.minute }
     val ready = set.copy(onceOn = null, leftOut = set.leftOut intersect times).armed(now, zone)
-    return if (sets.any { it.id == set.id }) {
-        copy(sets = sets.map { if (it.id == set.id) ready else it })
-    } else {
-        copy(sets = sets + ready.copy(id = nextId), nextId = nextId + 1)
+    val old = set(set.id) ?: return copy(sets = sets + ready.copy(id = nextId), nextId = nextId + 1)
+    if (old.start == ready.start && old.end == ready.end) return replace(ready)
+    val wereUp = skips.filter { skip ->
+        skip.run.setId == set.id && alarmsOf(skip.run, zone).any { it.at.toEpochMilli() <= skip.sinceMillis } &&
+            momentOf(skip.run.date, ready.start, zone) > now
     }
+    return replace(ready).copy(moves = moves.filterNot { it.run.setId == set.id }, skips = skips - wereUp.toSet())
 }
+
+private fun Book.replace(set: AlarmSet): Book = copy(sets = sets.map { if (it.id == set.id) set else it })
 
 fun Book.remove(id: Int): Book = copy(
     sets = sets.filterNot { it.id == id },
     skips = skips.filterNot { it.run.setId == id },
+    moves = moves.filterNot { it.run.setId == id },
     extras = extras.filterNotTo(LinkedHashSet()) { it.setId == id },
     again = again?.takeUnless { it.run.setId == id },
 )
@@ -147,7 +207,7 @@ private fun AlarmSet.isOver(now: Instant, zone: ZoneId): Boolean {
 }
 
 /**
- * Forgets what no longer matters: finished one-time sets, and skips and pauses in the past.
+ * Forgets what no longer matters: finished one-time sets, and skips, moves and pauses in the past.
  * Sets are kept a while after their last alarm, because that alarm may still have to ring.
  */
 fun Book.tidied(now: Instant, zone: ZoneId): Book {
@@ -160,6 +220,7 @@ fun Book.tidied(now: Instant, zone: ZoneId): Book {
             if (finished) it.copy(enabled = false, onceOn = null) else it
         },
         skips = skips.filter { it.run.date >= oldest && it.run.setId in ids },
+        moves = moves.filter { it.run.date >= oldest && it.run.setId in ids },
         extras = extras.filterTo(LinkedHashSet()) { it.date >= oldest && it.setId in ids },
         pause = pause?.takeUnless { it.backOn != null && it.backOn < today },
         again = again?.takeUnless { it.atMillis < now.minus(Duration.ofMinutes(15)).toEpochMilli() },

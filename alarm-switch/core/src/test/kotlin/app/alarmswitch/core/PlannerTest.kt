@@ -351,6 +351,253 @@ class ImUpTest {
     }
 }
 
+/** "Not from six. From seven, and only today." */
+class StartTest {
+    private val sundayNight = at(MONDAY.minusDays(1), 22)
+    private val tuesday = MONDAY.plusDays(1)
+
+    /** From 6:00 to 9:00 every day, but not at 8:00: 36 alarms. */
+    private val daily = book(morning.copy(end = hm(9), days = DayOfWeek.entries.toSet(), leftOut = setOf(hm(8))))
+
+    private fun Book.startAt(at: Instant, now: Instant) = startAt(at, now, NEW_YORK)
+
+    private fun Book.look(now: Instant) = look(now, NEW_YORK)
+
+    /** The first alarm, the last one and how many there are, for the run of [date]. */
+    private fun Book.rings(date: LocalDate, after: Instant = at(date, 0)): Triple<String, String, Int> {
+        val clock = ringing(after, NEW_YORK).dropWhile { it.date < date }.takeWhile { it.date == date }.clock().distinct().map { it.toLocalTime().toString() }.toList()
+        return Triple(clock.first(), clock.last(), clock.size)
+    }
+
+    private fun Book.starts(now: Instant) = starts(now, NEW_YORK, 6).map { it.atZone(NEW_YORK).toLocalTime().toString() }
+
+    @Test
+    fun `up at six, and then back to sleep until seven`() {
+        val up = daily.finish(at(MONDAY, 6, 5, 12), NEW_YORK)
+        assertEquals(at(tuesday, 6), up.ringing(at(MONDAY, 6, 7), NEW_YORK).first().at)
+
+        val now = at(MONDAY, 6, 7)
+        val back = up.startAt(at(MONDAY, 7), now)
+        assertTrue(back.look(now).on)
+        assertEquals(Triple("07:00", "09:00", 24), back.rings(MONDAY, now))
+        assertEquals(Triple("06:00", "09:00", 36), back.rings(tuesday))
+        // It starts as quietly as any other morning.
+        assertEquals(20, back.ringing(now, NEW_YORK).first().slot.loudness)
+        assertEquals(100, back.look(now).left?.last?.slot?.loudness)
+        // This morning has begun, so nothing may switch it off without asking.
+        assertEquals(24, back.underWay(now, NEW_YORK)?.count)
+        assertEquals(at(tuesday, 6), back.finish(at(MONDAY, 7, 1), NEW_YORK).ringing(now, NEW_YORK).first().at)
+        assertEquals(at(tuesday, 6), back.look(at(MONDAY, 9)).left?.first?.at)
+    }
+
+    @Test
+    fun `sleeping longer without having said I'm up`() {
+        val now = at(MONDAY, 6, 0, 20)
+        val later = daily.startAt(at(MONDAY, 7), now)
+        assertEquals(Triple("07:00", "09:00", 24), later.rings(MONDAY, now))
+        assertEquals(24, later.underWay(now, NEW_YORK)?.count)
+        val again = later.startAt(at(MONDAY, 7, 30), at(MONDAY, 7, 0, 20))
+        assertEquals(Triple("07:30", "09:00", 18), again.rings(MONDAY, at(MONDAY, 7, 0, 20)))
+    }
+
+    @Test
+    fun `set the evening before, it is for that one day and leaves no trace when it is taken back`() {
+        val later = daily.startAt(at(MONDAY, 7), sundayNight)
+        assertEquals(24, later.look(sundayNight).stretch?.count)
+        assertNull(later.underWay(at(MONDAY, 6, 30), NEW_YORK))
+        val week = later.week(sundayNight, NEW_YORK).drop(1).map { it.first!!.at }
+        assertEquals(listOf(at(MONDAY, 7)) + (1L..5L).map { at(MONDAY.plusDays(it), 6) }, week)
+        assertEquals(daily, later.startAt(at(MONDAY, 6), sundayNight))
+        assertEquals(daily, later.tidied(at(MONDAY.plusDays(3), 1), NEW_YORK))
+    }
+
+    @Test
+    fun `a time that is left out rings if somebody picks it`() {
+        assertEquals(Triple("08:00", "09:00", 13), daily.startAt(at(MONDAY, 8), sundayNight).rings(MONDAY))
+        assertEquals(Triple("08:05", "09:00", 12), daily.startAt(at(MONDAY, 8, 5), sundayNight).rings(MONDAY))
+    }
+
+    @Test
+    fun `the last alarm stays, unless the first one would come after it`() {
+        val late = daily.startAt(at(MONDAY, 9, 30), sundayNight)
+        assertEquals("09:30" to "12:30", late.rings(MONDAY).run { first to second })
+        assertEquals("07:00" to "09:00", late.startAt(at(MONDAY, 7), sundayNight).rings(MONDAY).run { first to second })
+        assertEquals("05:30" to "09:00", daily.startAt(at(MONDAY, 5, 30), sundayNight).rings(MONDAY).run { first to second })
+        // Even if nothing is left but the one that rings once more.
+        val last = daily.calendar(at(MONDAY, 8, 59), NEW_YORK).first()
+        val again = daily.ringAgain(last, 5, at(MONDAY, 9, 0, 20))
+        assertEquals("09:30" to "12:30", again.startAt(at(MONDAY, 9, 30), at(MONDAY, 9, 1)).rings(MONDAY, at(MONDAY, 9, 1)).run { first to second })
+    }
+
+    @Test
+    fun `one alarm stays one alarm`() {
+        val one = book(morning.copy(start = hm(7), end = hm(7)))
+        for (hour in listOf(5, 8)) assertEquals(1, one.startAt(at(MONDAY, hour), sundayNight).rings(MONDAY).third)
+    }
+
+    @Test
+    fun `alarms that ring only once get the new time for good`() {
+        val once = Book().save(AlarmSet(id = 0, start = hm(6), end = hm(8)), sundayNight, NEW_YORK)
+        val later = once.startAt(at(MONDAY, 9), at(MONDAY, 6, 1))
+        assertEquals(Triple("09:00", "11:00", 25), later.rings(MONDAY))
+        assertEquals(hm(9), later.sets.single().start)
+        assertTrue(later.tidied(at(MONDAY, 10, 59), NEW_YORK).sets.single().enabled)
+        assertFalse(later.tidied(at(MONDAY, 11, 11), NEW_YORK).sets.single().enabled)
+        assertEquals(1, later.ringing(at(MONDAY, 10, 59), NEW_YORK).count())
+    }
+
+    @Test
+    fun `two sets on one morning begin at the same time, and none of them is lost`() {
+        val gym = AlarmSet(id = 2, start = hm(5, 30), end = hm(5, 30), days = setOf(DayOfWeek.MONDAY))
+        val both = book(morning, gym)
+        val later = both.startAt(at(MONDAY, 7), sundayNight)
+        assertEquals(Triple("07:00", "08:00", 13), later.rings(MONDAY))
+        assertEquals(setOf(1, 2), later.look(sundayNight).left!!.runs.map { it.setId }.toSet())
+        assertEquals(listOf("05:30", "06:00", "06:30", "07:00", "07:30", "08:00"), later.starts(sundayNight))
+        assertEquals(both, later.startAt(at(MONDAY, 5, 30), sundayNight))
+        assertEquals(Triple("10:00", "12:00", 25), both.startAt(at(MONDAY, 10), sundayNight).rings(MONDAY))
+        // Between the two, only the first one has to move, and before both of them too.
+        assertEquals(Triple("05:45", "08:00", 26), both.startAt(at(MONDAY, 5, 45), sundayNight).rings(MONDAY))
+        assertEquals(Triple("05:00", "08:00", 26), both.startAt(at(MONDAY, 5), sundayNight).rings(MONDAY))
+        // Once the first one has rung, that one is done.
+        val slept = both.startAt(at(MONDAY, 7), at(MONDAY, 5, 31))
+        assertEquals(setOf(1), slept.look(at(MONDAY, 5, 31)).left!!.runs.map { it.setId }.toSet())
+        assertNull(slept.moves.firstOrNull { it.run.setId == 2 })
+    }
+
+    @Test
+    fun `a morning that has begun stays one, even back at its usual time`() {
+        val early = daily.startAt(at(MONDAY, 5), sundayNight)
+        val now = at(MONDAY, 5, 0, 20)
+        val back = early.startAt(at(MONDAY, 6), now)
+        assertEquals(Triple("06:00", "09:00", 36), back.rings(MONDAY, now))
+        assertEquals(36, back.underWay(now, NEW_YORK)?.count)
+    }
+
+    @Test
+    fun `what was off when its time came does not ring because of this`() {
+        fun Book.next(now: Instant) = osPlan(now, NEW_YORK, lastRang = at(MONDAY, 6, 5)).rings.first().at
+        val up = daily.finish(at(MONDAY, 6, 5, 12), NEW_YORK)
+        val justAfter = at(MONDAY, 6, 10, 1)
+        val later = up.startAt(at(MONDAY, 7), justAfter)
+        assertEquals(at(MONDAY, 7), later.next(justAfter))
+        val justBefore = at(MONDAY, 6, 55, 1)
+        assertEquals(at(MONDAY, 7, 30), later.startAt(at(MONDAY, 7, 30), justBefore).next(justBefore))
+        assertEquals(emptyList(), later.silent(at(MONDAY, 6, 6), at(MONDAY, 6, 59), NEW_YORK, emptySet()))
+    }
+
+    @Test
+    fun `off and on again it keeps its time, and only for that day`() {
+        val now = at(MONDAY, 6, 7)
+        val later = daily.startAt(at(MONDAY, 7), now)
+        val off = later.switchOff(now, NEW_YORK)
+        assertEquals(at(MONDAY, 7), off.look(now).left?.first?.at)
+        assertEquals(at(tuesday, 6), off.look(now).backOn?.at)
+        assertEquals(at(MONDAY, 7), off.switchOn(now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+        assertEquals(at(MONDAY, 7), off.toggleDay(MONDAY, now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+    }
+
+    @Test
+    fun `while everything is off, it brings the alarms back from that day`() {
+        val off = daily.pauseUntil(MONDAY.plusDays(4), sundayNight)
+        val back = off.startAt(at(MONDAY, 7), sundayNight)
+        assertEquals(at(MONDAY, 7), back.ringing(sundayNight, NEW_YORK).first().at)
+        assertEquals(Triple("06:00", "09:00", 36), back.rings(tuesday))
+    }
+
+    @Test
+    fun `a run past midnight can start on the next day`() {
+        val shift = book(AlarmSet(id = 1, start = hm(23, 30), end = hm(0, 30), every = 15, days = DayOfWeek.entries.toSet()))
+        val now = at(MONDAY, 23)
+        val later = shift.startAt(momentNear(at(MONDAY, 23, 30), hm(0, 10), NEW_YORK), now)
+        assertEquals(listOf(at(tuesday, 0, 10), at(tuesday, 0, 25), at(tuesday, 23, 30)), later.ringing(now, NEW_YORK).map { it.at }.take(3).toList())
+        assertEquals(MONDAY, later.ringing(now, NEW_YORK).first().date)
+        val once = book(shift.sets.single().copy(days = emptySet(), onceOn = MONDAY)).startAt(at(tuesday, 0, 10), now)
+        assertEquals(tuesday to hm(0, 10), once.sets.single().run { onceOn to start })
+        assertEquals(listOf(at(tuesday, 0, 10), at(tuesday, 0, 25)), once.ringing(now, NEW_YORK).map { it.at }.toList())
+    }
+
+    @Test
+    fun `on a day on which the clocks change, it begins at what they show`() {
+        val spring = LocalDate.of(2027, 3, 14)
+        val autumn = LocalDate.of(2027, 11, 7)
+        for (day in listOf(spring, autumn)) for (now in listOf(at(day.minusDays(1), 21), at(day, 0, 30), at(day, 6, 0, 20))) {
+            val later = daily.startAt(at(day, 7), now)
+            assertEquals(Triple("07:00", "09:00", 24), later.rings(day, now), "$day, moved at $now")
+            assertEquals(Triple("06:00", "09:00", 36), later.rings(day.plusDays(1)))
+        }
+        // In spring there is nothing between two and three.
+        val night = book(morning.copy(start = hm(1), end = hm(4), every = 30, days = DayOfWeek.entries.toSet()))
+        val now = at(spring, 0, 10)
+        assertEquals(listOf("01:00", "01:30", "03:00", "03:30", "04:00"), night.starts(now))
+        assertEquals(Triple("03:00", "04:00", 3), night.startAt(at(spring, 3), now).rings(spring, now))
+        assertEquals(Triple("03:15", "03:45", 2), night.startAt(momentNear(at(spring, 1), hm(2, 15), NEW_YORK), now).rings(spring, now))
+    }
+
+    @Test
+    fun `another start on a day that was added leaves the day the alarms are for alone`() {
+        val once = Book().save(AlarmSet(id = 0, start = hm(6), end = hm(8)), at(MONDAY, 5, 0), NEW_YORK).run {
+            copy(sets = sets.map { it.copy(onceOn = tuesday) }, extras = setOf(RunKey(1, MONDAY)))
+        }
+        val later = once.startAt(at(MONDAY, 7), at(MONDAY, 5))
+        assertEquals(Triple("07:00", "08:00", 13), later.rings(MONDAY))
+        assertEquals(Triple("06:00", "08:00", 25), later.rings(tuesday))
+    }
+
+    @Test
+    fun `it says when they begin on other days`() {
+        val words = Wording(NEW_YORK, use24h = false)
+        fun Book.usual(now: Instant) = face(now, NEW_YORK, words).usual
+        assertEquals("", daily.usual(sundayNight))
+        val later = daily.startAt(at(MONDAY, 7), sundayNight)
+        assertEquals("6:00 AM", later.usual(sundayNight))
+        assertEquals("6:00 AM", later.usual(at(MONDAY, 7, 1)))
+        assertEquals("", later.usual(at(MONDAY, 9)))
+        assertEquals("", later.startAt(at(MONDAY, 6), sundayNight).usual(sundayNight))
+    }
+
+    @Test
+    fun `there are a few round times to choose from`() {
+        assertEquals(listOf("06:00", "06:30", "07:00", "07:30", "08:00", "08:30"), daily.starts(sundayNight))
+        assertEquals(listOf("06:00", "06:30", "07:00", "07:30", "08:00", "08:30"), daily.startAt(at(MONDAY, 7), sundayNight).starts(sundayNight))
+        assertEquals(listOf("05:45", "06:00", "06:30", "07:00", "07:30", "08:00"), daily.startAt(at(MONDAY, 5, 45), sundayNight).starts(sundayNight))
+        assertEquals(listOf("06:30", "07:00", "07:30", "08:00", "08:30", "09:00"), daily.starts(at(MONDAY, 6, 2)))
+        assertEquals(listOf("06:30", "07:00", "07:30", "08:00", "08:30", "09:00"), daily.finish(at(MONDAY, 6, 2), NEW_YORK).starts(at(MONDAY, 6, 7)))
+        assertEquals(listOf("09:00", "09:30", "10:00", "10:30", "11:00", "11:30"), daily.starts(at(MONDAY, 8, 47)))
+        assertEquals(emptyList(), Book().starts(sundayNight))
+    }
+
+    @Test
+    fun `new times for a set count for today too, also after I'm up`() {
+        val now = at(MONDAY, 6, 7)
+        val up = daily.finish(at(MONDAY, 6, 5, 12), NEW_YORK)
+        val set = daily.sets.single()
+        assertEquals(at(MONDAY, 7), up.save(set.copy(start = hm(7)), now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+        // An earlier start can only be meant for tomorrow, and a new name says nothing about today.
+        assertEquals(at(tuesday, 5), up.save(set.copy(start = hm(5)), now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+        assertEquals(at(tuesday, 6), up.save(set.copy(name = "Up"), now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+        val moved = daily.startAt(at(MONDAY, 8), now)
+        assertEquals(at(MONDAY, 7), moved.save(set.copy(start = hm(7)), now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+        assertEquals(at(MONDAY, 8), moved.save(set.copy(vibrate = false), now, NEW_YORK).ringing(now, NEW_YORK).first().at)
+    }
+
+    @Test
+    fun `alarms saved by an older version are read as they are`() {
+        val old = BookJson.write(daily).replace("\"moves\":[],", "")
+        assertFalse("moves" in old)
+        assertEquals(daily, BookJson.read(old))
+    }
+
+    @Test
+    fun `a clock time means the day that makes sense`() {
+        assertEquals(at(MONDAY, 9), momentNear(at(MONDAY, 6), hm(9), NEW_YORK))
+        assertEquals(at(MONDAY, 5), momentNear(at(MONDAY, 6), hm(5), NEW_YORK))
+        assertEquals(at(MONDAY, 23), momentNear(at(MONDAY, 6), hm(23), NEW_YORK))
+        assertEquals(at(tuesday, 0, 10), momentNear(at(MONDAY, 23, 30), hm(0, 10), NEW_YORK))
+        assertEquals(at(MONDAY, 23, 50), momentNear(at(tuesday, 0, 30), hm(23, 50), NEW_YORK))
+    }
+}
+
 class TestAlarmTest {
     @Test
     fun `it is the loudest one, rings even when everything is off, and changes nothing else`() {
@@ -552,7 +799,7 @@ class PromisesTest {
         leftOut = List(nextInt(4)) { nextInt(MINUTES_PER_DAY) }.toSet(),
     )
 
-    private fun Random.tap(book: Book, now: Instant, zone: ZoneId): Book = when (nextInt(8)) {
+    private fun Random.tap(book: Book, now: Instant, zone: ZoneId): Book = when (nextInt(10)) {
         0 -> book.switchOff(now, zone)
         1 -> book.switchOn(now, zone)
         2 -> book.keepOff(now)
@@ -560,13 +807,14 @@ class PromisesTest {
         4 -> book.toggleDay(now.atZone(zone).toLocalDate().plusDays(nextLong(0, 7)), now, zone)
         5 -> book.sets.randomOrNull(this)?.let { book.setEnabled(it.id, nextBoolean(), now, zone) } ?: book
         6 -> book.calendar(now, zone).firstOrNull()?.let { book.finish(it, zone, it.at) } ?: book
+        7, 8 -> book.starts(now, zone, 6).randomOrNull(this)?.let { book.startAt(it, now, zone) } ?: book
         else -> book.copy(settings = book.settings.copy(offMeans = OffMeans.entries.random(this)))
     }
 
     @Test
     fun `the switch tells the truth after any sequence of taps`() {
-        val random = Random(20270104)
-        repeat(600) { round ->
+        (0 until 600).toList().parallelStream().forEach { round ->
+            val random = Random(20270104 + round)
             val zone = zones.random(random)
             var now = at(LocalDate.of(2027, 1, 1), 0).plusSeconds(random.nextLong(365L * 86400))
             var book = Book()
@@ -608,6 +856,22 @@ class PromisesTest {
         val off = on.switchOff(now, zone)
         assertFalse(off.look(now, zone).on, "$where: switchOff")
         assertTrue(on.look(now, zone).left?.runs.orEmpty().all { off.isOff(it) }, "$where: switchOff misses a run")
+
+        // Another start is the start, and only of what the switch shows.
+        for (start in book.starts(now, zone, 6).shuffled(Random(now.epochSecond)).take(2)) {
+            val moved = book.startAt(start, now, zone)
+            val shown = look.left!!.runs
+            assertTrue(start > now, where)
+            val until = moved.ringing(now, zone).takeWhile { it.at <= start }.toList()
+            assertTrue(until.none { it.run in shown && it.at < start }, "$where: starts at $start")
+            // Alarms that ring only once may belong to another date after this.
+            assertTrue(until.any { alarm -> alarm.at == start && shown.any { it.setId == alarm.set.id } }, "$where: starts at $start")
+            // Other alarms, later that day, may come first now.
+            val next = moved.look(now, zone)
+            assertTrue(next.on || next.left!!.runs.none { it in shown }, "$where: starts at $start")
+            fun Book.others() = ringing(now, zone).filter { it.run !in shown }.take(40).toList()
+            if (book.pause == null && book.sets.all { it.repeats }) assertEquals(book.others(), moved.others(), "$where: starts at $start")
+        }
 
         // Nothing is lost when the app is restarted.
         assertEquals(book, BookJson.read(BookJson.write(book)), where)

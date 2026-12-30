@@ -110,6 +110,19 @@ class RecordTest {
         assertEquals("Alarm times changed on the widget.", difference(december(27, 21)) { now, zone -> save(morning.copy(end = 7 * 60), now, zone) })
 
     @Test
+    fun `another start on one morning says which alarms that switches off or on`() {
+        fun Book.sleep(until: Instant, now: Instant) =
+            listOf(difference(startAt(until, now, ZONE), now, ZONE, Where.APP)!!).lines(now.atZone(ZONE).toLocalDate()).single().text
+        val now = december(28, 6, 7)
+        assertEquals("10 alarms switched off in the app: 6:10 to 6:55 AM.", book.sleep(december(28, 7), now))
+        assertEquals("12 alarms switched off in the app: tomorrow, 6:00 to 6:55 AM.", book.sleep(december(28, 7), december(27, 21)))
+        assertEquals("Alarm times changed in the app: 8:30 to 10:30 AM.", book.sleep(december(28, 8, 30), now))
+
+        val up = book.at(december(28, 6, 5, 12), Book::finish)
+        assertEquals("13 alarms switched on in the app: 7:00 to 8:00 AM.", up.sleep(december(28, 7), now))
+    }
+
+    @Test
     fun `alarms that never came are found once it is certain`() {
         val rang = setOf(december(28, 6).toEpochMilli())
         val since = december(28, 5, 58)
@@ -181,14 +194,15 @@ class RecordTest {
     @Test
     fun `version 1 0 still knew when the rest of a morning was switched off`() {
         val left = book.at(december(28, 6, 0, 43), Book::finish)
-        val last = left.recall(december(28, 6), december(28, 18), ZONE).lastMorning(words, ZONE)
-        assertEquals(Morning(monday, "The 6:00 AM alarm rang. 24, 6:05 to 8:00 AM, were switched off at 6:00:43 AM.", bad = false), last)
+        val known = left.recall(december(28, 6), december(28, 18), ZONE)
+        assertEquals(Line("6:00:43 AM", "24 alarms switched off: 6:05 to 8:00 AM."), known.lines().last())
+        assertEquals(Morning(monday, "The 6:00 AM alarm rang.", bad = false), known.lastMorning(words, ZONE))
     }
 
     @Test
     fun `if nothing switched them off, it says that they did not ring`() {
         val last = book.recall(december(28, 6), december(28, 18), ZONE).lastMorning(words, ZONE)
-        assertEquals(Morning(monday, "The 6:00 AM alarm rang. 24, 6:05 to 8:00 AM, did not ring.", bad = true), last)
+        assertEquals(Morning(monday, "The 6:00 AM alarm rang. 24 alarms did not ring: 6:05 to 8:00 AM.", bad = true), last)
     }
 
     @Test

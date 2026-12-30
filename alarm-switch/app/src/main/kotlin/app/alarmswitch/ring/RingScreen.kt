@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -61,8 +63,11 @@ import app.alarmswitch.core.Wording
 import app.alarmswitch.core.restAfter
 import app.alarmswitch.core.ringAgain
 import app.alarmswitch.core.ringing
+import app.alarmswitch.core.startAt
+import app.alarmswitch.core.starts
 import app.alarmswitch.core.underWay
 import app.alarmswitch.ui.OneLine
+import app.alarmswitch.ui.Times
 import app.alarmswitch.ui.Type
 import app.alarmswitch.ui.rememberNow
 import app.alarmswitch.ui.shades
@@ -78,6 +83,10 @@ private const val AGAIN_MINUTES = 5
 /** What this screen shows once nothing rings any more. */
 internal sealed interface After {
     data class Stopped(val alarm: Occurrence) : After
+
+    /** Somebody wants to sleep longer, and is asked until when. */
+    data class Longer(val alarm: Occurrence) : After
+    data class Moved(val to: Instant) : After
     data object Again : After
     data object Finished : After
     data object Kept : After
@@ -125,7 +134,7 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
     val shown = after
     LaunchedEffect(shown) {
         when (shown) {
-            is Asked -> delay(30_000)
+            is Asked, is After.Longer -> delay(30_000)
             is After.Stopped -> delay(12_000)
             // Stopped from the notification or the widget: nothing more to say here.
             null -> Unit
@@ -137,9 +146,18 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
     val rest = remember(book, now, shown) { book.underWay(Time.now(), zone) }
     when (shown) {
         is After.Stopped -> Stopped(
-            rest = rest, words = words,
+            rest = rest, words = words, onLonger = { after = After.Longer(shown.alarm) },
             onUp = { after = Asked(Where.ALARM_SCREEN) }, onAgain = { again(shown.alarm) }, onClose = onClose,
         )
+        is After.Longer -> SleepUntil(
+            times = remember(book, now) { book.starts(now, zone, 6) }, words = words,
+            onPick = { at ->
+                after = After.Moved(at)
+                alarms.later { change(Where.ALARM_SCREEN) { moment, z -> startAt(at, moment, z) } }
+            },
+            onCancel = { after = After.Stopped(shown.alarm) },
+        )
+        is After.Moved -> Farewell("Rings again at ${words.clock(shown.to)}", "Until then it stays quiet.", onClose)
         is Asked -> if (rest == null) {
             Farewell("Nothing is left this morning", next(book.ringing(now, zone).firstOrNull()?.at, now, words), onClose)
         } else {
@@ -253,10 +271,13 @@ private fun BigButton(text: String, onClick: () -> Unit) {
     ) { OneLine(text, shades.moon, Type.title.copy(fontSize = 34.sp), Modifier.padding(horizontal = EDGE)) }
 }
 
+/** What everything but Stop is drawn on. */
+private val quiet: Color @Composable get() = shades.moon.copy(alpha = 0.12f)
+
 @Composable
 private fun QuietButton(text: String, modifier: Modifier = Modifier, note: String = "", onClick: () -> Unit) {
     Box(
-        modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(shades.moon.copy(alpha = 0.12f)).clickable(role = Role.Button, onClick = onClick),
+        modifier.fillMaxWidth().height(UP_HEIGHT).clip(CircleShape).background(quiet).clickable(role = Role.Button, onClick = onClick),
         Alignment.Center,
     ) { ButtonWords(text, note) }
 }
@@ -310,7 +331,7 @@ private fun HoldButton(text: String, note: String, onDone: () -> Unit) {
  * come down there once more, so nothing is there any longer.
  */
 @Composable
-private fun Stopped(rest: Stretch?, words: Wording, onUp: () -> Unit, onAgain: () -> Unit, onClose: () -> Unit) {
+private fun Stopped(rest: Stretch?, words: Wording, onLonger: () -> Unit, onUp: () -> Unit, onAgain: () -> Unit, onClose: () -> Unit) {
     WordsAndButtons(
         words = {
             if (rest == null) {
@@ -324,6 +345,7 @@ private fun Stopped(rest: Stretch?, words: Wording, onUp: () -> Unit, onAgain: (
             Spacer(Modifier.height(STOP_HEIGHT / 2))
         },
         buttons = {
+            if (rest != null) QuietButton("Sleep longer", onClick = onLonger)
             Spacer(Modifier.height(STOP_HEIGHT))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuietButton("Close", Modifier.weight(1f), onClick = onClose)
@@ -333,6 +355,24 @@ private fun Stopped(rest: Stretch?, words: Wording, onUp: () -> Unit, onAgain: (
                     QuietButton("I'm up", Modifier.weight(1f), onClick = onUp)
                 }
             }
+        },
+    )
+}
+
+/**
+ * A few times to sleep until. Nothing is where "Sleep longer" and Stop were, so touching either again
+ * picks none of them.
+ */
+@Composable
+private fun SleepUntil(times: List<Instant>, words: Wording, onPick: (Instant) -> Unit, onCancel: () -> Unit) {
+    WordsAndButtons(
+        words = {
+            Text("Sleep until", color = shades.moon, style = LARGE)
+            Times(times.map(words::clock), -1, { onPick(times[it]) }, Modifier.padding(top = 20.dp), height = 72.dp, colour = quiet)
+        },
+        buttons = {
+            Spacer(Modifier.height(UP_HEIGHT + GAP + STOP_HEIGHT))
+            QuietButton("Cancel", onClick = onCancel)
         },
     )
 }
@@ -361,7 +401,8 @@ private fun Question(rest: Stretch, words: Wording, onYes: () -> Unit, onNo: () 
     )
 }
 
-private val LARGE = Type.title.copy(fontSize = 40.sp, lineHeight = 46.sp)
+/** With lines of like length, so that no "AM" stands alone on the second one. */
+private val LARGE = Type.title.copy(fontSize = 40.sp, lineHeight = 46.sp, lineBreak = LineBreak.Heading)
 
 @Composable
 private fun Farewell(title: String, note: String, onClose: () -> Unit) {

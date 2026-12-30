@@ -72,47 +72,43 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Where in the app you are. An edit page without an id is for a new set. */
-private data class Page(val name: String, val id: Int? = null) {
-    val depth: Int get() = if (name == HOME) 0 else 1
+private const val HOME = "home"
+private const val MORE = "more"
+private const val EDIT = "edit"
+private const val SETTINGS = "settings"
+private const val RECORD = "record"
+private const val WIDGETS = "widgets"
 
-    companion object {
-        const val HOME = "home"
-        const val EDIT = "edit"
-        const val SETTINGS = "settings"
-        const val RECORD = "record"
-        const val WIDGETS = "widgets"
-
-        fun parse(text: String) = Page(text.substringBefore(':'), text.substringAfter(':', "").toIntOrNull())
-    }
-
-    override fun toString() = if (id == null) name else "$name:$id"
-}
+/** The page that the last one in [path] was opened from. Up to version 1.2 the path was only that last page. */
+private fun before(path: String) = path.substringBeforeLast('/', missingDelimiterValue = HOME)
 
 @Composable
-private fun Pages(alarms: Alarms, book: Book) {
+internal fun Pages(alarms: Alarms, book: Book) {
     if (book.sets.isEmpty()) {
         Welcome(alarms)
         return
     }
-    var where by rememberSaveable { mutableStateOf(Page.HOME) }
-    val go = { page: Page -> where = page.toString() }
-    val home = { where = Page.HOME }
-    BackHandler(where != Page.HOME, home)
+    // The pages that led here, as in "home/more/edit:3". The edit page without a number is for a new set.
+    var path by rememberSaveable { mutableStateOf(HOME) }
+    BackHandler(path != HOME) { path = before(path) }
 
     AnimatedContent(
-        targetState = where,
+        targetState = path,
         transitionSpec = {
-            val way = if (Page.parse(targetState).depth >= Page.parse(initialState).depth) 1 else -1
+            val way = if (targetState.length >= initialState.length) 1 else -1
             (slideInHorizontally(tween(280)) { way * it / 8 } + fadeIn(tween(220))) togetherWith
                 (slideOutHorizontally(tween(280)) { -way * it / 8 } + fadeOut(tween(120)))
         },
         label = "page",
     ) { shown ->
-        val page = Page.parse(shown)
-        when (page.name) {
-            Page.EDIT -> {
-                val set = remember(page) { page.id?.let(book::set) }
+        // A second tap on a page that is already on its way out leads nowhere.
+        val go = { page: String -> if (path == shown) path = "$shown/$page" }
+        val back = { if (path == shown) path = before(shown) }
+        val edit = { id: Int? -> go(if (id == null) EDIT else "$EDIT:$id") }
+        val page = shown.substringAfterLast('/')
+        when (page.substringBefore(':')) {
+            EDIT -> {
+                val set = remember(page) { page.substringAfter(':', "").toIntOrNull()?.let(book::set) }
                 EditScreen(
                     original = set,
                     onSave = { edited ->
@@ -120,7 +116,7 @@ private fun Pages(alarms: Alarms, book: Book) {
                             change { now, zone -> save(edited, now, zone) }
                             forgetOldSounds()
                         }
-                        home()
+                        back()
                     },
                     onDelete = set?.let {
                         {
@@ -128,22 +124,19 @@ private fun Pages(alarms: Alarms, book: Book) {
                                 change { _, _ -> remove(it.id) }
                                 forgetOldSounds()
                             }
-                            home()
+                            back()
                         }
                     },
-                    onClose = home,
+                    onClose = back,
                 )
             }
-            Page.SETTINGS -> SettingsScreen(alarms, book, onWidgets = { go(Page(Page.WIDGETS)) }, onClose = home)
-            Page.WIDGETS -> WidgetsScreen(alarms, book, onClose = home)
-            Page.RECORD -> RecordScreen(alarms, onClose = home)
-            else -> HomeScreen(
-                alarms, book,
-                onEdit = { go(Page(Page.EDIT, it)) },
-                onSettings = { go(Page(Page.SETTINGS)) },
-                onRecord = { go(Page(Page.RECORD)) },
-                onWidgets = { go(Page(Page.WIDGETS)) },
+            MORE -> MoreScreen(
+                alarms, book, onEdit = edit, onRecord = { go(RECORD) }, onWidgets = { go(WIDGETS) }, onSettings = { go(SETTINGS) }, onClose = back,
             )
+            SETTINGS -> SettingsScreen(alarms, book, onClose = back)
+            WIDGETS -> WidgetsScreen(alarms, book, onClose = back)
+            RECORD -> RecordScreen(alarms, onClose = back)
+            else -> HomeScreen(alarms, book, onEdit = edit, onRecord = { go(RECORD) }, onMore = { go(MORE) })
         }
     }
 }

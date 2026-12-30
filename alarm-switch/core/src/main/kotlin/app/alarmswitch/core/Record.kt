@@ -112,6 +112,7 @@ fun Book.difference(after: Book, now: Instant, zone: ZoneId, where: Where?): Eve
         after.sets.map(AlarmSet::times) != sets.map(AlarmSet::times) -> Event(at, Event.What.CHANGED, where = where)
         after.pause != null && after.pause != pause -> after.pause.event(zone, where)
         pause != null && after.pause == null && back.isNotEmpty() -> Event(at, Event.What.SWITCHED_ON, where = where)
+        gone.isNotEmpty() && back.isNotEmpty() -> Event.of(now, Event.What.CHANGED, back, where)
         gone.isNotEmpty() -> Event.of(now, Event.What.SWITCHED_OFF, gone, where)
         back.isNotEmpty() -> Event.of(now, Event.What.SWITCHED_ON, back, where)
         else -> null
@@ -195,7 +196,7 @@ private fun Wording.sentence(event: Event): String = when (event.what) {
     Event.What.SWITCHED_OFF -> "${amount(event)} switched off${place(event)}${which(event)}"
     Event.What.SWITCHED_ON -> "${amount(event)} switched on${place(event)}${which(event)}"
     Event.What.SILENT -> "${amount(event)} did not ring${which(event)}"
-    Event.What.CHANGED -> "Alarm times changed${place(event)}"
+    Event.What.CHANGED -> "Alarm times changed${place(event)}${which(event)}"
     Event.What.RESTARTED -> "The phone restarted"
     Event.What.UPDATED -> "The app updated itself"
     Event.What.CRASHED -> "The app crashed"
@@ -213,26 +214,17 @@ private fun Wording.which(event: Event): String {
     return ": ${if (day == "today") "" else "$day, "}${range(event.from, event.to)}"
 }
 
-/** The last day on which alarms rang or should have, and in a few words what became of them. */
+/** The last day on which alarms rang or should have, in a few words. */
 data class Morning(val date: LocalDate, val text: String, val bad: Boolean)
 
 fun List<Event>.lastMorning(words: Wording, zone: ZoneId): Morning? {
     val day = days(zone).firstOrNull { day -> day.events.any { it.what == Event.What.RANG || it.what == Event.What.SILENT } } ?: return null
     val rang = day.events.filter { it.what == Event.What.RANG }.distinctBy { it.first }
     val counted = when {
-        rang.isEmpty() -> "No alarm rang."
-        rang.size == 1 -> "The ${words.clock(rang.single().from)} alarm rang."
-        else -> "${rang.size} alarms rang, ${words.range(rang.first().from, rang.last().from)}."
+        rang.isEmpty() -> "No alarm rang"
+        rang.size == 1 -> "The ${words.clock(rang.single().from)} alarm rang"
+        else -> "${rang.size} alarms rang, ${words.range(rang.first().from, rang.last().from)}"
     }
-    // Switching off tomorrow in the evening belongs to another morning.
-    val rest = day.events.filter { it.count > 0 && it.from.atZone(zone).toLocalDate() == day.date }.mapNotNull {
-        val others = if (it.count == 1) "The ${words.clock(it.from)} one" else "${it.count}, ${words.range(it.from, it.to)},"
-        val were = if (it.count == 1) "was" else "were"
-        when (it.what) {
-            Event.What.SWITCHED_OFF -> "$others $were switched off at ${words.second(it.moment)}${place(it)}."
-            Event.What.SILENT -> "$others did not ring."
-            else -> null
-        }
-    }
-    return Morning(day.date, (listOf(counted) + rest).joinToString(" "), day.events.any { it.what == Event.What.SILENT })
+    val silent = day.events.filter { it.what == Event.What.SILENT }.map(words::sentence)
+    return Morning(day.date, (listOf(counted) + silent).sentences(), silent.isNotEmpty())
 }

@@ -29,10 +29,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,27 +64,29 @@ import kotlinx.coroutines.delay
 
 private const val TEST_SECONDS = 10
 
+/** What the app is set to, line by line. Each opens on a tap. */
 @Composable
-internal fun SettingsScreen(alarms: Alarms, book: Book, onWidgets: () -> Unit, onClose: () -> Unit) {
+internal fun SettingsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
     val context = LocalContext.current
     val settings = book.settings
     val change = { edit: Settings.() -> Settings ->
         alarms.later { this.change { _, _ -> copy(settings = this.settings.edit()) } }
     }
+    val opened = rememberSaveable { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
-        Row(Modifier.padding(horizontal = 8.dp).height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(R.drawable.ic_back, "Back", onClose)
-            Text("Settings", Modifier.padding(start = 4.dp), color = shades.moon, style = Type.heading)
-        }
+        PageTitle("Settings", onClose)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            SwitchingOff(settings, change)
-            Evening(settings, change)
-            Colours(alarms, settings.colour) { change { copy(colour = it) } }
-            Test(alarms)
-            Health()
-            Extras(context, onWidgets)
-            Versions()
+            Stack {
+                SwitchingOff(settings, opened, change)
+                Evening(settings, opened, change)
+                Colours(alarms, settings.colour, opened) { change { copy(colour = it) } }
+                Test(alarms, opened)
+                Health(opened)
+                Versions(opened)
+                Way("Add the switch to Quick Settings") { offerTile(context) }
+                Way("Open your Clock app's alarms") { context.openClockApp() }
+            }
             About()
             Spacer(Modifier.height(24.dp).navigationBarsPadding())
         }
@@ -90,17 +94,15 @@ internal fun SettingsScreen(alarms: Alarms, book: Book, onWidgets: () -> Unit, o
 }
 
 @Composable
-private fun SwitchingOff(settings: Settings, change: (Settings.() -> Settings) -> Unit) {
-    SectionTitle("When you switch off", above = 8.dp)
-    Card {
-        Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+private fun SwitchingOff(settings: Settings, opened: MutableState<String>, change: (Settings.() -> Settings) -> Unit) {
+    val nextOnly = settings.offMeans == OffMeans.NEXT_ONLY
+    Fold("When you switch off", if (nextOnly) "Only the next morning" else "Everything", opened) {
+        Column(Modifier.selectableGroup()) {
             Option(
-                "Only the next morning", "The one after that rings as usual, so you can't forget to switch back on.",
-                settings.offMeans == OffMeans.NEXT_ONLY,
+                "Only the next morning", "The one after that rings as usual, so you can't forget to switch back on.", nextOnly,
             ) { change { copy(offMeans = OffMeans.NEXT_ONLY) } }
             Option(
-                "Everything", "Nothing rings until you switch on again.",
-                settings.offMeans == OffMeans.UNTIL_SWITCHED_ON,
+                "Everything", "Nothing rings until you switch on again.", !nextOnly,
             ) { change { copy(offMeans = OffMeans.UNTIL_SWITCHED_ON) } }
         }
     }
@@ -124,12 +126,11 @@ private fun Option(title: String, note: String, selected: Boolean, onClick: () -
 }
 
 @Composable
-private fun Evening(settings: Settings, change: (Settings.() -> Settings) -> Unit) {
+private fun Evening(settings: Settings, opened: MutableState<String>, change: (Settings.() -> Settings) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     val words = LocalContext.current.wording()
-    SectionTitle("Evening reminder")
-    Card {
-        Column(Modifier.padding(20.dp)) {
+    Fold("Evening reminder", if (settings.eveningCheck) "At ${words.clock(settings.eveningCheckAt)}" else "Off", opened) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
             ToggleRow(
                 "If alarms are still off", "Only when you switched them off hours before, and may have forgotten.",
                 settings.eveningCheck,
@@ -145,30 +146,30 @@ private fun Evening(settings: Settings, change: (Settings.() -> Settings) -> Uni
 }
 
 @Composable
-private fun Colours(alarms: Alarms, picked: Colour, onPick: (Colour) -> Unit) {
+private fun Colours(alarms: Alarms, picked: Colour, opened: MutableState<String>, onPick: (Colour) -> Unit) {
     val wallpaper by alarms.wallpaper.collectAsStateWithLifecycle()
-    SectionTitle("Colour")
-    Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.SpaceBetween) {
-        Colour.entries.forEach { colour ->
-            val lit = remember(colour, wallpaper) { Color(Palette.of(colour, wallpaper).lit) }
-            val selected = colour == picked
-            Box(
-                Modifier.size(52.dp).clip(CircleShape)
-                    .border(2.5.dp, if (selected) lit else Color.Transparent, CircleShape)
-                    .selectable(selected, role = Role.RadioButton) { onPick(colour) }
-                    .semantics { contentDescription = colour.label }
-                    .padding(6.dp).background(lit, CircleShape),
-                Alignment.Center,
-            ) {
-                if (colour == Colour.WALLPAPER) Icon(painterResource(R.drawable.ic_wallpaper), null, Modifier.size(20.dp), tint = shades.ink)
+    Fold("Colour", if (picked == Colour.WALLPAPER) "From your wallpaper" else picked.label, opened) {
+        Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 14.dp), Arrangement.SpaceBetween) {
+            Colour.entries.forEach { colour ->
+                val lit = remember(colour, wallpaper) { Color(Palette.of(colour, wallpaper).lit) }
+                val selected = colour == picked
+                Box(
+                    Modifier.weight(1f, fill = false).size(52.dp).clip(CircleShape)
+                        .border(2.5.dp, if (selected) lit else Color.Transparent, CircleShape)
+                        .selectable(selected, role = Role.RadioButton) { onPick(colour) }
+                        .semantics { contentDescription = colour.label }
+                        .padding(6.dp).background(lit, CircleShape),
+                    Alignment.Center,
+                ) {
+                    if (colour == Colour.WALLPAPER) Icon(painterResource(R.drawable.ic_wallpaper), null, Modifier.size(20.dp), tint = shades.ink)
+                }
             }
         }
+        Text(
+            "Used on the widget and in the app. It never changes your wallpaper.", Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp),
+            color = shades.moonSoft, style = Type.small,
+        )
     }
-    val note = if (picked == Colour.WALLPAPER) "Taken from your wallpaper. " else "${picked.label}. "
-    Text(
-        note + "Used on the widget and in the app. It never changes your wallpaper.", Modifier.padding(top = 12.dp),
-        color = shades.moonSoft, style = Type.small,
-    )
 }
 
 private val Colour.label: String
@@ -176,7 +177,7 @@ private val Colour.label: String
 
 /** Goes the whole way a real alarm goes, so hearing it means the real ones will be heard. */
 @Composable
-private fun Test(alarms: Alarms) {
+private fun Test(alarms: Alarms, opened: MutableState<String>) {
     var left by remember { mutableIntStateOf(0) }
     LaunchedEffect(left) {
         if (left > 0) {
@@ -184,9 +185,8 @@ private fun Test(alarms: Alarms) {
             left--
         }
     }
-    SectionTitle("Try it")
-    Card {
-        Column(Modifier.padding(20.dp)) {
+    Fold("Test alarm", "Hear the loudest one", opened) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
             Text(
                 "Rings your loudest alarm in $TEST_SECONDS seconds. Lock the phone to see it the way you will in the morning.",
                 color = shades.moon, style = Type.body,
@@ -204,13 +204,12 @@ private fun Test(alarms: Alarms) {
 }
 
 @Composable
-private fun Health() {
+private fun Health(opened: MutableState<String>) {
     val context = LocalContext.current
     val problems = rememberOnReturn { problems() }
     val askToNotify = rememberNotificationRequest()
-    SectionTitle("Phone settings alarms need")
-    Card {
-        Column(Modifier.padding(vertical = 8.dp)) {
+    Fold("Phone settings", problems.firstOrNull()?.title ?: "All as alarms need them", opened) {
+        Column {
             Problem.entries.forEach { check ->
                 val bad = check in problems
                 Row(
@@ -233,46 +232,21 @@ private fun Health() {
     }
 }
 
-@Composable
-private fun Extras(context: Context, onWidgets: () -> Unit) {
-    SectionTitle("More places for the switch")
-    Card {
-        Column(Modifier.padding(vertical = 8.dp)) {
-            LinkRow(R.drawable.ic_widgets, "Widgets for your home screen", onWidgets)
-            LinkRow(R.drawable.ic_add, "Add it to Quick Settings") { offerTile(context) }
-            LinkRow(R.drawable.ic_open, "Open your Clock app's alarms") { context.openClockApp() }
-        }
-    }
-}
-
-@Composable
-private fun LinkRow(icon: Int, text: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
-        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = shades.lit)
-        Text(text, Modifier.weight(1f), color = shades.moon, style = Type.strong)
-    }
-}
-
 private fun offerTile(context: Context) = context.getSystemService(StatusBarManager::class.java).requestAddTileService(
     ComponentName(context, SwitchTile::class.java), context.getString(R.string.tile_name),
     SystemIcon.createWithResource(context, R.drawable.ic_logo), context.mainExecutor,
 ) {}
 
 @Composable
-private fun Versions() {
+private fun Versions(opened: MutableState<String>) {
     val context = LocalContext.current
     val updates = Updates.of(context)
     val allowed = rememberOnReturn { updates.allowed }
     val progress by updates.progress.collectAsStateWithLifecycle()
     val now = rememberNow()
     val words = context.wording()
-    SectionTitle("Updates")
-    Card {
-        Column(Modifier.padding(20.dp)) {
-            Text("Version ${BuildConfig.VERSION_NAME}", color = shades.moon, style = Type.strong)
+    Fold("Updates", "Version ${BuildConfig.VERSION_NAME}", opened) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
             val status = when (val at = progress) {
                 is Progress.UpToDate ->
                     if (at.checkedAt == null) "Not checked yet." else "The newest one, as of ${words.span(at.checkedAt, now)} ago."
@@ -282,7 +256,7 @@ private fun Versions() {
                 is Progress.Installing -> "Installing ${at.release.name}. The app closes for a moment."
                 is Progress.Refused -> "Android did not take ${at.release.name}. The app tries again by itself. (${at.why})"
             }
-            Text(status, Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
+            Text(status, color = shades.moonSoft, style = Type.small)
             if (!allowed) {
                 Text(
                     "To install new versions on its own, the app needs your OK once.", Modifier.padding(top = 12.dp),

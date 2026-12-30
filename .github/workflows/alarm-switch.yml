@@ -63,15 +63,15 @@ jobs:
           path: alarm-switch/app/build/pictures
 
   # An update installs itself on a phone that has to ring in the morning, so every version is used
-  # on a real Android first: set, switched, restarted, rung all morning, touched by sleepy fingers
-  # and updated, also from the version that phones have now.
+  # on a real Android first: set, switched, restarted, rung all morning, touched by sleepy fingers,
+  # put off until later and updated, also from the version that phones have now.
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, widgets, update, morning, sleep]
+        part: [day, touches, later, widgets, update, morning, sleep]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:

@@ -36,7 +36,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 
 /** What half-asleep fingers do, and that it never costs more than the alarm that is ringing. */
 @RunWith(RobolectricTestRunner::class)
@@ -109,6 +108,44 @@ class TouchTest {
     }
 
     @Test
+    fun `sleeping longer takes two taps, and a thumb that stays where it was makes neither`() {
+        ring()
+        val stop = placeOf("Stop")
+        button("Stop").performClick()
+        repeat(2) { hold(stop, seconds = 2) }
+        val longer = placeOf("Sleep longer")
+        button("Sleep longer").performClick()
+        wait(1)
+        repeat(2) { hold(longer, seconds = 2); hold(stop, seconds = 2) }
+        button("Sleep until").assertExists()
+        assertTrue(theRestAreOn())
+
+        button("7:00 AM").performClick()
+        compose.waitUntil(5000) { night.rings().first() == june(8, 7) }
+        button("Rings again at 7:00 AM").assertExists()
+        night.settle()
+        assertEquals(listOf("Next alarm at 7:00 AM"), night.notices())
+        assertEquals("6:00:00 AM  11 alarms switched off on the alarm screen: 6:05 to 6:55 AM.", night.record().last())
+        wait(6)
+        assertTrue(closed)
+    }
+
+    @Test
+    fun `whoever falls asleep before saying until when is woken as usual`() {
+        ring()
+        button("Stop").performClick()
+        wait(1)
+        button("Sleep longer").performClick()
+        wait(25)
+        assertFalse(closed)
+        wait(6)
+        assertTrue(closed)
+        assertTrue(theRestAreOn())
+        night.settle()
+        assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
+    }
+
+    @Test
     fun `a question nobody answers goes away and leaves the rest on`() {
         night.with(MORNING)
         night.nextRing()
@@ -156,7 +193,7 @@ class TouchTest {
         night.nextRing()
         night.tap(TapReceiver.STOP)
         night.at(june(8, 6, 1))
-        show { HomeScreen(night.alarms, night.alarms.book.value, {}, {}, {}, {}) }
+        show { HomeScreen(night.alarms, night.alarms.book.value, {}, {}, {}) }
         val switch = compose.onNodeWithContentDescription("Alarms for today")
         switch.performClick()
         wait(1)

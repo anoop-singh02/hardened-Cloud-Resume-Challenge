@@ -5,7 +5,8 @@ One switch for a whole morning of alarms, on the home screen of an Android phone
 You say when to wake up once, for example 6:00 to 8:00 every 5 minutes on weekdays. From then on
 the alarms set themselves, each one a little louder than the one before. A widget turns all of them
 off or on with one tap, and off means the next morning only, so nobody has to remember to turn them
-back on.
+back on. A single morning can also start later, even after its first alarm has rung: that takes two
+taps in the app, or two on the alarm screen after Stop.
 
 It needs Android 14 or newer and was made for a Pixel 10 Pro on Android 17. It has nothing to do
 with the rest of this repository, and nothing outside this folder and
@@ -29,8 +30,8 @@ phone's settings.
 
 1. On the phone, open [alarm-switch.apk](https://github.com/anoop-singh02/hardened-Cloud-Resume-Challenge/raw/main/alarm-switch/published/alarm-switch.apk).
 2. Android asks whether the browser may install apps. Allow it, go back and tap Install.
-3. Open the app, set the times, and follow the cards on its main screen. One of them lets the app
-   update itself.
+3. Open the app, set the times, and tap More as long as there is a dot on it. It says what is left
+   to do. That includes letting the app update itself.
 
 Android does not let any app switch another app's alarms on or off. That is why this one has alarms
 of its own, and why the old ones in the Clock app have to be switched off once.
@@ -76,15 +77,18 @@ takes its place. So a film can fail and nothing is lost: not a tap, not an alarm
 picture. And before anybody sees one, the app plays them to itself. If they come out wrong on this
 phone, its widgets stand still.
 
-Four rules hold everywhere:
+Five rules hold everywhere:
 
 - The switch changes exactly the alarms it shows, never others.
 - An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
   turned down, or with its sound file gone.
-- Once a morning has begun, nothing switches off the rest of it without asking. Whoever stops the
-  first alarm is half asleep, and may touch the same place twice.
+- Once a morning has begun, no single touch switches off any of it. Whoever stops the first alarm is
+  half asleep, and may touch the same place twice. So "I'm up" asks first, "Sleep longer" asks until
+  when, and touching the same place again answers neither.
 - The alarm screen is dark and leaves the brightness to the phone, however loud the alarm has got. It
   is the first thing somebody sees who was asleep a moment ago.
+- The main page has the next alarms, the switch, and two buttons. What not every day needs is behind
+  More.
 
 The app also keeps a record of what rang and of who switched off what, where and when. Its page
 "What happened" is the first place to look if somebody overslept.

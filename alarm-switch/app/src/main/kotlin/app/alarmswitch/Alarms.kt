@@ -18,7 +18,6 @@ import app.alarmswitch.core.difference
 import app.alarmswitch.core.due
 import app.alarmswitch.core.finish
 import app.alarmswitch.core.isUnderWay
-import app.alarmswitch.core.look
 import app.alarmswitch.core.missed
 import app.alarmswitch.core.osPlan
 import app.alarmswitch.core.recall
@@ -89,9 +88,9 @@ class Alarms private constructor(private val app: Context) {
         scheduler.apply(after.osPlan(now, zone, memory.lastRang))
         memory.plannedAt = now
 
-        aside("Clearing a notification") {
-            val look = after.look(now, zone)
-            if (!look.on || look.stretch!!.first.at > now) Notices.clearBetween(app)
+        aside("Correcting a notification") {
+            val rest = after.underWay(now, zone)
+            if (rest == null) Notices.clearBetween(app) else if (after != before) Notices.correctBetween(app, rest)
         }
         redraw()
     }

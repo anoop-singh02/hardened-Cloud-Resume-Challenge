@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.graphics.Insets
@@ -37,10 +38,13 @@ import app.alarmswitch.core.Settings
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.save
+import app.alarmswitch.core.startAt
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.ring.RingScreen
 import app.alarmswitch.ui.EditScreen
+import app.alarmswitch.ui.Hint
 import app.alarmswitch.ui.HomeScreen
+import app.alarmswitch.ui.MoreScreen
 import app.alarmswitch.ui.RecordScreen
 import app.alarmswitch.ui.SettingsScreen
 import app.alarmswitch.ui.Shades
@@ -91,7 +95,7 @@ class PicturesTest {
     }
 
     private fun home(name: String, act: () -> Unit = {}) =
-        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}, {}) }
+        screen(name, act) { HomeScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}) }
 
     @Test
     fun `home, on`() {
@@ -107,16 +111,35 @@ class PicturesTest {
     }
 
     @Test
-    @Config(qualifiers = "+h1900dp")
-    fun `home, all of it`() {
+    fun `home, choosing another time`() {
         sunday.with(MORNING, swim)
-        home("home-all")
+        home("home-times") { compose.onNodeWithText("Change time").performClick() }
     }
 
     @Test
+    fun `home, with another time for one day`() {
+        sunday.with(MORNING, swim)
+        sunday.alarms.change { now, zone -> startAt(june(8, 7), now, zone) }
+        home("home-later")
+    }
+
+    /** Only on small screens and with large letters does it scroll. */
+    @Test
+    @Config(qualifiers = "+h560dp")
     fun `home, scrolled so far that the time is at the status bar`() {
         sunday.with(MORNING, swim)
-        home("home-scrolled") { compose.onAllNodes(hasScrollAction()).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 330f) } }
+        home("home-scrolled") {
+            compose.onAllNodes(hasScrollAction()).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 330f); Unit }
+        }
+    }
+
+    private fun more(name: String, act: () -> Unit = {}) =
+        screen(name, act) { MoreScreen(sunday.alarms, sunday.alarms.book.value, {}, {}, {}, {}, {}) }
+
+    @Test
+    fun `the page behind More, on a new phone`() {
+        sunday.with(MORNING, swim)
+        more("more-new")
     }
 
     /** Monday, a minute after the first alarm was stopped. */
@@ -130,10 +153,18 @@ class PicturesTest {
     }
 
     @Test
-    @Config(qualifiers = "+h1900dp")
     fun `home, while a morning is under way`() {
         underWay()
         home("home-under-way")
+    }
+
+    @Test
+    fun `the page behind More, later that day`() {
+        underWay()
+        sunday.alarms.memory.settled = Hint.entries.mapTo(HashSet()) { it.key }
+        sunday.alarms.finish(Where.APP)
+        sunday.settle()
+        more("more") { compose.onNodeWithText("Switch off for longer").performClick() }
     }
 
     @Test
@@ -185,8 +216,22 @@ class PicturesTest {
     }
 
     @Test
-    @Config(qualifiers = "+h2300dp")
+    @Config(qualifiers = "+h1200dp")
     fun `changing a set, all of it`() = edit("edit-all")
+
+    private fun detail(name: String, title: String) = edit("edit-$name") { compose.onNodeWithText(title).performScrollTo().performClick() }
+
+    @Test
+    @Config(qualifiers = "+h1600dp")
+    fun `how loud a set is`() = detail("loudness", "Loudness")
+
+    @Test
+    @Config(qualifiers = "+h1600dp")
+    fun `what a set sounds like`() = detail("sound", "Sound")
+
+    @Test
+    @Config(qualifiers = "+h1600dp")
+    fun `how long an alarm rings`() = detail("unanswered", "If you don't answer")
 
     @Test
     fun `picking a time`() = edit("edit-time") { compose.onAllNodesWithText("First alarm").onFirst().performClick() }
@@ -196,12 +241,31 @@ class PicturesTest {
         compose.onNodeWithContentDescription("Alarms").performTouchInput { click(percentOffset(0.6f, 0.8f)) }
     }
 
-    @Test
-    @Config(qualifiers = "+h2300dp")
-    fun `settings, all of it`() {
+    private fun settings(name: String, open: String = "") {
         sunday.with(MORNING)
-        screen("settings-all") { SettingsScreen(sunday.alarms, sunday.alarms.book.value, {}, {}) }
+        screen(name, { if (open.isNotEmpty()) compose.onNodeWithText(open).performClick() }) { SettingsScreen(sunday.alarms, sunday.alarms.book.value) {} }
     }
+
+    @Test
+    fun settings() = settings("settings")
+
+    @Test
+    fun `settings, what off means`() = settings("settings-off", "When you switch off")
+
+    @Test
+    fun `settings, the reminder`() = settings("settings-evening", "Evening reminder")
+
+    @Test
+    fun `settings, the colour`() = settings("settings-colour", "Colour")
+
+    @Test
+    fun `settings, trying one out`() = settings("settings-test", "Test alarm")
+
+    @Test
+    fun `settings, what the phone allows`() = settings("settings-phone", "Phone settings")
+
+    @Test
+    fun `settings, updates`() = settings("settings-updates", "Updates")
 
     @Test
     @Config(qualifiers = "+h1200dp")
@@ -224,6 +288,26 @@ class PicturesTest {
 
     @Test
     fun `after stopping one`() = ring("ring-stopped", 3) { compose.onNodeWithText("Stop").performClick() }
+
+    private fun sleepLonger() {
+        compose.onNodeWithText("Stop").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Sleep longer").performClick()
+    }
+
+    @Test
+    fun `asking until when to sleep`() = ring("ring-longer", 3) { sleepLonger() }
+
+    @Test
+    @Config(qualifiers = "w918dp-h411dp-land-420dpi")
+    fun `asking until when to sleep, on its side`() = ring("ring-longer-wide", 3) { sleepLonger() }
+
+    @Test
+    fun `after saying until when`() = ring("ring-later", 3) {
+        sleepLonger()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("7:00 AM").performClick()
+    }
 
     private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 

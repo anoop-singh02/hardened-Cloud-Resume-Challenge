@@ -172,7 +172,7 @@ class Night(private val start: Instant) : ExternalResource() {
         endService()
         while (true) {
             val intent = shadowOf(app).nextStartedService ?: break
-            val running = service ?: Robolectric.buildService(RingService::class.java).create().also { service = it }
+            val running = service ?: startService()
             shadowOf(running.get()).setThrowInStartForeground(if (refuse) ForegroundServiceStartNotAllowedException("Not now") else null)
             // Android takes a service's old notification away when it puts up another. This stand-in leaves it.
             notifications.cancel(shadowOf(running.get()).lastForegroundNotificationId)
@@ -192,15 +192,24 @@ class Night(private val start: Instant) : ExternalResource() {
         destroyService()
     }
 
+    private fun startService(): ServiceController<RingService> {
+        others = ringers().toSet()
+        return Robolectric.buildService(RingService::class.java).create().also { service = it }
+    }
+
     private fun destroyService() {
-        service?.destroy()
+        val running = service ?: return
+        running.destroy()
         service = null
         // They still have to go quiet, and to put the volume back.
         ringers().forEach { it.join(10_000) }
     }
 
-    /** The threads that make the noise. */
-    private fun ringers() = Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().filter { it.name == "ringer" }
+    /** The threads that make the noise of an alarm. */
+    private fun ringers() = Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().filter { it.name == "ringer" && it !in others }
+
+    /** Those of a page on which one can listen to the sounds. They end when that is closed. */
+    private var others = emptySet<Thread>()
 
     /** The phone starts again and is up at [time]. Android has forgotten every alarm by then. */
     fun restart(time: Instant) {

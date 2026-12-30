@@ -31,7 +31,7 @@ fun ComposeTestRule.unreadable(): List<String> {
     waitForIdle()
     val texts = onAllNodes(keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
         mutableListOf<TextLayoutResult>().takeIf(node.config[SemanticsActions.GetTextLayoutResult].action!!)?.let { node to it.single() }
-    }
+    }.filter { (_, text) -> text.layoutInput.text.isNotEmpty() }
     fun window(node: SemanticsNode) = generateSequence(node) { it.parent }.last().id
     return texts.filter { (node, text) ->
         val words = text.layoutInput.text.text
@@ -95,6 +95,17 @@ class RingScreenTest {
         look("23 left until 8:00 AM.")
         assertFalse(placeOf("Close").overlaps(stop), "Close is not where Stop was")
         assertFalse(placeOf("I'm up").overlaps(stop), "I'm up is not where Stop was")
+        val longer = placeOf("Sleep longer")
+        assertFalse(longer.overlaps(stop), "Sleep longer is not where Stop was")
+        assertFalse(longer.overlaps(up), "Sleep longer is not where I'm up was")
+        button("Sleep longer").performClick()
+        look("Sleep until")
+        for (time in listOf("6:30 AM", "7:00 AM", "7:30 AM", "8:00 AM", "8:30 AM", "9:00 AM")) {
+            for (place in listOf(stop, up, longer)) assertFalse(placeOf(time).overlaps(place), "$time is where a finger was before")
+        }
+        button("Cancel").performClick()
+        look("23 left until 8:00 AM.")
+        assertSamePlace(longer, placeOf("Sleep longer"))
 
         repeat(22) { sunday.nextRing() }
         look("One more at 8:00 AM.")
@@ -115,6 +126,13 @@ class RingScreenTest {
         button("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(10, 6) }
         look("The rest are off")
+
+        sunday.nextRing()
+        button("Stop").performClick()
+        button("Sleep longer").performClick()
+        button("7:00 AM").performClick()
+        look("Rings again at 7:00 AM")
+        compose.waitUntil { sunday.rings().first() == june(10, 7) }
     }
 
     @Test

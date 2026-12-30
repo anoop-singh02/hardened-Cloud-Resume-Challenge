@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.PriorityQueue
 
 /** How far ahead to look for the next alarm. A little over a year covers any pause. */
@@ -62,34 +63,52 @@ fun Book.isOff(run: RunKey): Boolean =
 private fun Book.alarms(after: Instant, zone: ZoneId, wanted: (RunKey) -> Boolean): Sequence<Occurrence> {
     // A run that started yesterday can still be going past midnight.
     val from = after.atZone(zone).toLocalDate().minusDays(1)
+    val moved = moves.mapTo(LinkedHashSet()) { it.run }
     val planned = sets.filter { it.enabled }.mapNotNull { set ->
         val slots = set.slots().filter { it.rings }
         if (slots.isEmpty()) return@mapNotNull null
         (0 until HORIZON_DAYS).asSequence()
-            .map { from.plusDays(it) }
-            .filter { hasRun(set, it) && wanted(RunKey(set.id, it)) }
-            .flatMap { runOn(set, slots, it, zone) }
+            .map { RunKey(set.id, from.plusDays(it)) }
+            .filter { hasRun(set, it.date) && it !in moved && wanted(it) }
+            .flatMap { set.at(slots, it.date, zone) }
             .filter { it.at > after }
     }
+    // Each on its own, because one can have been moved past the start of the next.
+    val others = moved.filter { hasRun(it) && wanted(it) }.map { run -> alarmsOf(run, zone).asSequence().filter { it.at > after } }
     val once = againOccurrence()?.takeIf { it.at > after }?.let { sequenceOf(it) }
-    return merge(planned + listOfNotNull(once))
+    return merge(planned + others + listOfNotNull(once))
 }
+
+private fun Book.hasRun(run: RunKey): Boolean = set(run.setId)?.let { it.enabled && hasRun(it, run.date) } == true
 
 private fun Book.hasRun(set: AlarmSet, date: LocalDate): Boolean =
     set.startsOn(date) || RunKey(set.id, date) in extras
 
-/** One set's alarms for the run that starts on [date]. */
-private fun runOn(set: AlarmSet, slots: List<Slot>, date: LocalDate, zone: ZoneId): List<Occurrence> =
+/** The alarms that a set has at these [slots], in the run that starts on [date]. */
+private fun AlarmSet.at(slots: List<Slot>, date: LocalDate, zone: ZoneId): List<Occurrence> =
     slots
-        .map { Occurrence(set, date, it, momentOf(date, set.start + it.minutesIn, zone)) }
+        .map { Occurrence(this, date, it, momentOf(date, start + it.minutesIn, zone)) }
         // When the clocks go forward, times in the missing hour land on later ones.
         .sortedWith(compareBy<Occurrence> { it.at }.thenByDescending { it.slot.loudness })
         .distinctBy { it.at }
 
+/** The alarms of a set in the run that starts on [date], at their usual times. */
+internal fun AlarmSet.on(date: LocalDate, zone: ZoneId): List<Occurrence> = at(slots().filter { it.rings }, date, zone)
+
+/** The alarms of [run], at the times that they have on its date. */
+internal fun Book.alarmsOf(run: RunKey, zone: ZoneId): List<Occurrence> {
+    val set = set(run.setId) ?: return emptyList()
+    return moves.filter { it.run == run }.fold(set.on(run.date, zone)) { before, move ->
+        val since = Instant.ofEpochMilli(move.sinceMillis)
+        before.filter { it.at <= since } + set.movedTo(move.start).on(run.date, zone).filter { it.at > since }.map { it.copy(set = set) }
+    }
+}
+
 private fun Book.againOccurrence(): Occurrence? {
     val again = again ?: return null
     val set = set(again.run.setId) ?: return null
-    val slot = set.slots().getOrNull(again.slotIndex) ?: set.slots().last()
+    val slots = (moves.lastOrNull { it.run == again.run }?.let { set.movedTo(it.start) } ?: set).slots()
+    val slot = slots.getOrNull(again.slotIndex) ?: slots.last()
     return Occurrence(set, again.run.date, slot, Instant.ofEpochMilli(again.atMillis), again = true)
 }
 
@@ -97,7 +116,8 @@ private fun merge(sources: List<Sequence<Occurrence>>): Sequence<Occurrence> = s
     class Head(val alarm: Occurrence, val rest: Iterator<Occurrence>)
 
     val heads = PriorityQueue(
-        compareBy<Head> { it.alarm.at }.thenByDescending { it.alarm.slot.loudness },
+        // Of two at the same moment only the first is heard. It should be the same one every time.
+        compareBy<Head> { it.alarm.at }.thenByDescending { it.alarm.slot.loudness }.thenBy { it.alarm.set.id },
     )
     sources.map { it.iterator() }.filter { it.hasNext() }.forEach { heads += Head(it.next(), it) }
     while (heads.isNotEmpty()) {
@@ -167,6 +187,22 @@ fun Book.isUnderWay(date: LocalDate, now: Instant, zone: ZoneId): Boolean =
 internal fun Book.underWay(look: Look, now: Instant): Stretch? =
     look.left.takeIf { look.on && look.stretch!!.alarms.any { it.at <= now && !isOff(it) } }
 
+/**
+ * Times to choose from for the first of the alarms that the switch shows: the usual one, if it is still to
+ * come, and the half hours after that.
+ */
+fun Book.starts(now: Instant, zone: ZoneId, count: Int): List<Instant> {
+    val left = look(now, zone).left ?: return emptyList()
+    val usual = left.runs.mapNotNull { run -> set(run.setId)?.on(run.date, zone)?.firstOrNull()?.at }
+    val first = (usual + left.first.at).min()
+    // A morning that has begun can only go on later.
+    val known = if (first > now) usual + first else emptyList()
+    val from = maxOf(first, now)
+    val halfHours = generateSequence(from.atZone(zone).toLocalDateTime().truncatedTo(ChronoUnit.HOURS)) { it.plusMinutes(30) }
+        .map { it.atZone(zone).toInstant() }.filter { it > from }.take(count)
+    return (known + halfHours).distinct().sorted().take(count)
+}
+
 enum class DayState {
     RINGS,
     /** Alarms are set for this day but switched off. */
@@ -200,11 +236,11 @@ internal fun Book.day(date: LocalDate, now: Instant, zone: ZoneId): DayLook {
 
 /** The first alarm that a day without any would get from the main set, unless it is too late for that. */
 private fun Book.borrowed(date: LocalDate, now: Instant, zone: ZoneId): Occurrence? =
-    mainSet()?.let { set -> runOn(set, set.slots().filter { it.rings }, date, zone).firstOrNull { it.at > now } }
+    mainSet()?.let { set -> alarmsOf(RunKey(set.id, date), zone).firstOrNull { it.at > now } }
 
 internal fun Book.alarmsOn(date: LocalDate, zone: ZoneId): List<Occurrence> =
     sets.filter { it.enabled && hasRun(it, date) }
-        .flatMap { set -> runOn(set, set.slots().filter { it.rings }, date, zone) }
+        .flatMap { set -> alarmsOf(RunKey(set.id, date), zone) }
         .sortedBy { it.at }
 
 /** What Android has to be told: when to wake the app, and why. */
