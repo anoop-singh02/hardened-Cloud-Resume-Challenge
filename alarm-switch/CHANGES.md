@@ -3,6 +3,13 @@
 The newest entry decides the version number, and its text is what the phone shows after updating.
 To release, add an entry on top and merge it to `main`. See the README.
 
+## 1.3
+
+You can sleep longer on a single morning now. Tap Change time and pick when the first alarm should
+ring, also after you have switched off the rest. Or tap Sleep longer right after Stop. All other
+days stay as they are. And the app shows less: the switch, Change time and More, which has
+everything else.
+
 ## 1.2
 
 The alarm screen stays dark now and no longer turns up the brightness. Two new widgets, and all

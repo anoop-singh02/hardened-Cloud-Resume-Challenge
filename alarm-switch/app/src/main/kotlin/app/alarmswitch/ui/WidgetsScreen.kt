@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.alarmswitch.Alarms
-import app.alarmswitch.R
 import app.alarmswitch.Time
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.scene
@@ -71,10 +70,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
     LaunchedEffect(Unit) { alarms.later { Widgets.advertise(context) } }
 
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
-        Row(Modifier.padding(horizontal = 8.dp).height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(R.drawable.ic_back, "Back", onClose)
-            Text("Widgets", Modifier.padding(start = 4.dp), color = shades.moon, style = Type.heading)
-        }
+        PageTitle("Widgets", onClose)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
             Text(
                 "Tap one to see how it ${if (moves) "moves" else "changes"}. It only switches your alarms once it's on your home screen.",

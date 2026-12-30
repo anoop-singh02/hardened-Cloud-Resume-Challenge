@@ -102,6 +102,11 @@ internal object Notices {
         }
     }
 
+    /** The same once more, if it is there, because [rest] has changed. */
+    fun correctBetween(context: Context, rest: Stretch) {
+        if (context.notifications.activeNotifications.any { it.id == BETWEEN_ID }) between(context, rest)
+    }
+
     /** Asks before it does anything: on the lock screen, this button is easily touched by accident. */
     private fun imUp(context: Context) = action(context, "I'm up", RingActivity.ask(context, Where.NOTIFICATION))
 

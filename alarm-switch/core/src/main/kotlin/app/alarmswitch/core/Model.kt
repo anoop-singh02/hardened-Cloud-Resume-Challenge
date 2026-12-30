@@ -56,7 +56,7 @@ data class AlarmSet(
         val step = every.coerceAtLeast(1)
         val count = Math.floorMod(end - start, MINUTES_PER_DAY) / step + 1
         return List(count) { i ->
-            val minute = (start + i * step) % MINUTES_PER_DAY
+            val minute = Math.floorMod(start + i * step, MINUTES_PER_DAY)
             Slot(
                 index = i,
                 minutesIn = i * step,
@@ -76,7 +76,8 @@ data class AlarmSet(
     fun startsOn(date: LocalDate): Boolean =
         if (repeats) date.dayOfWeek in days else date == onceOn
 
-    private val length: Int get() = Math.floorMod(end - start, MINUTES_PER_DAY)
+    /** Minutes from the first alarm to the end of the run. */
+    internal val length: Int get() = Math.floorMod(end - start, MINUTES_PER_DAY)
 
     /** Moves the first alarm to [minute]. The last one moves along only if it would end up behind it. */
     fun startingAt(minute: Int): AlarmSet {
@@ -116,6 +117,18 @@ data class RunKey(
 @Serializable
 data class Skip(val run: RunKey, val sinceMillis: Long)
 
+/**
+ * Another time for the first alarm of a run, on its date only. What was due until [sinceMillis] stays as it
+ * was, so a run that has been moved twice has two of these.
+ */
+@Serializable
+data class Move(
+    val run: RunKey,
+    /** Minutes after the midnight that its date begins with. That can be on the day before or after. */
+    val start: Int,
+    val sinceMillis: Long,
+)
+
 /** Everything off, until [backOn] or, when that is null, until it is switched on by hand. */
 @Serializable
 data class Pause(
@@ -148,6 +161,8 @@ data class Settings(
 data class Book(
     val sets: List<AlarmSet> = emptyList(),
     val skips: List<Skip> = emptyList(),
+    /** In the order they were made. */
+    val moves: List<Move> = emptyList(),
     /** Dates a set also rings on, outside its usual days. */
     val extras: Set<RunKey> = emptySet(),
     val pause: Pause? = null,
@@ -171,8 +186,8 @@ data class Occurrence(
 
 /** Turns a date and a clock time into a moment, by the wall clock of [zone]. */
 fun momentOf(date: LocalDate, minutesAfterMidnight: Int, zone: ZoneId): Instant {
-    val day = date.plusDays((minutesAfterMidnight / MINUTES_PER_DAY).toLong())
-    val minute = minutesAfterMidnight % MINUTES_PER_DAY
+    val day = date.plusDays(Math.floorDiv(minutesAfterMidnight, MINUTES_PER_DAY).toLong())
+    val minute = Math.floorMod(minutesAfterMidnight, MINUTES_PER_DAY)
     return ZonedDateTime.of(day, LocalTime.of(minute / 60, minute % 60), zone).toInstant()
 }
 

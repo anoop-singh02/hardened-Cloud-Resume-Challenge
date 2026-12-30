@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,6 +47,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -147,8 +146,7 @@ internal fun EditScreen(
             }
             Times(set, words) { set = it }
             Days(set, words) { set = it }
-            Sound(set) { set = it }
-            More(set) { set = it }
+            Details(set) { set = it }
             Spacer(Modifier.height(24.dp))
         }
         PillButton(
@@ -276,18 +274,20 @@ private fun TimeField(label: String, time: String, modifier: Modifier, onClick: 
     }
 }
 
+/** What speaks against a time is said by [wrong], and that time cannot be picked. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PickTime(title: String, minute: Int, onPick: (Int) -> Unit, onClose: () -> Unit) {
+internal fun PickTime(title: String, minute: Int, onPick: (Int) -> Unit, wrong: (Int) -> String? = { null }, onClose: () -> Unit) {
     val use24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
     val state = rememberTimePickerState(minute / 60, minute % 60, use24h)
+    val trouble = wrong(state.hour * 60 + state.minute)
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = {
-            TextButton({ onPick(state.hour * 60 + state.minute); onClose() }) { Text("Set", style = Type.button) }
+            TextButton({ onPick(state.hour * 60 + state.minute); onClose() }, enabled = trouble == null) { Text("Set", style = Type.button) }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel", style = Type.button) } },
-        title = { Text(title, style = Type.heading) },
+        title = { Text(trouble ?: title, style = Type.heading) },
         text = { Box(Modifier.fillMaxWidth(), Alignment.Center) { TimePicker(state) } },
     )
 }
@@ -319,31 +319,60 @@ private fun Days(set: AlarmSet, words: Wording, onChange: (AlarmSet) -> Unit) {
     Text(when_, Modifier.padding(top = 10.dp), color = shades.moonSoft, style = Type.body)
 }
 
+/** What hardly anybody changes twice. */
 @Composable
-private fun Sound(set: AlarmSet, onChange: (AlarmSet) -> Unit) {
+private fun Details(set: AlarmSet, onChange: (AlarmSet) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sample = remember { Sample(context, scope) }
     DisposableEffect(Unit) { onDispose { sample.release() } }
-    val latest by rememberUpdatedState(set)
-    val single = set.slots().size == 1
-
-    SectionTitle("Loudness")
-    if (!single) {
-        Choice(
-            Loudness.entries, Loudness.matching(set), { it.label },
-            { onChange(set.copy(firstLoudness = it.first, lastLoudness = it.last)) },
-        )
-        LoudnessSlider("First alarm", set.firstLoudness, { onChange(set.copy(firstLoudness = it)) }) {
-            sample.play(set.sound, set.firstLoudness)
+    val opened = rememberSaveable { mutableStateOf("") }
+    Stack(Modifier.padding(top = 32.dp)) {
+        HowLoud(set, sample, opened, onChange)
+        Sound(set, sample, opened, onChange)
+        Unanswered(set, opened, onChange)
+        Fold("Name", set.name.ifBlank { "None" }, opened) {
+            OutlinedTextField(
+                set.name, { if (it.length <= 40) onChange(set.copy(name = it)) },
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics { contentDescription = "Name" }, textStyle = Type.body,
+                singleLine = true, placeholder = { Text("Such as Work or Gym", style = Type.body) }, shape = RoundedCornerShape(20.dp),
+            )
         }
     }
-    LoudnessSlider(if (single) "Alarm" else "Last alarm", set.lastLoudness, { onChange(set.copy(lastLoudness = it)) }) {
-        sample.play(set.sound, set.lastLoudness)
-    }
-    Label("Each alarm fades in over")
-    Choice(FADES, set.fadeInSeconds, { if (it == 0) "No fade" else if (it == 60) "1 min" else "$it s" }, { onChange(set.copy(fadeInSeconds = it)) })
+}
 
+@Composable
+private fun HowLoud(set: AlarmSet, sample: Sample, opened: MutableState<String>, onChange: (AlarmSet) -> Unit) {
+    val single = set.slots().size == 1
+    val value = when {
+        single -> "${set.lastLoudness}%"
+        else -> Loudness.matching(set)?.label ?: "${set.firstLoudness}% to ${set.lastLoudness}%"
+    }
+    Fold("Loudness", value, opened) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            if (!single) {
+                Choice(
+                    Loudness.entries, Loudness.matching(set), { it.label },
+                    { onChange(set.copy(firstLoudness = it.first, lastLoudness = it.last)) },
+                )
+                LoudnessSlider("First alarm", set.firstLoudness, { onChange(set.copy(firstLoudness = it)) }) {
+                    sample.play(set.sound, set.firstLoudness)
+                }
+            }
+            LoudnessSlider(if (single) "Alarm" else "Last alarm", set.lastLoudness, { onChange(set.copy(lastLoudness = it)) }) {
+                sample.play(set.sound, set.lastLoudness)
+            }
+            Label("Each alarm fades in over")
+            Choice(FADES, set.fadeInSeconds, { if (it == 0) "No fade" else if (it == 60) "1 min" else "$it s" }, { onChange(set.copy(fadeInSeconds = it)) })
+        }
+    }
+}
+
+@Composable
+private fun Sound(set: AlarmSet, sample: Sample, opened: MutableState<String>, onChange: (AlarmSet) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(set)
     val picker = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         val uri = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
         if (result.resultCode != Activity.RESULT_OK || uri == null) return@rememberLauncherForActivityResult
@@ -356,21 +385,22 @@ private fun Sound(set: AlarmSet, onChange: (AlarmSet) -> Unit) {
             }
         }
     }
-    SectionTitle("Sound")
-    Card {
-        Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+    val fromPhone = set.sound != Sounds.AUTO && set.sound !in Sounds.builtIn
+    val name = if (fromPhone) set.soundTitle else SOUNDS.first { it.first == set.sound }.second
+    Fold("Sound", if (set.vibrate) "$name, with vibration" else name, opened) {
+        Column(Modifier.selectableGroup()) {
             SOUNDS.forEach { (id, name, note) ->
                 SoundRow(name, note, set.sound == id) {
                     onChange(set.copy(sound = id, soundTitle = ""))
                     sample.play(id, 50)
                 }
             }
-            val fromPhone = set.sound != Sounds.AUTO && set.sound !in Sounds.builtIn
             SoundRow(
                 if (fromPhone) set.soundTitle else "From your phone",
                 if (fromPhone) "From your phone. Tap to change it." else "Any alarm sound or music on it", fromPhone,
             ) { picker.launch(phoneSounds(context)) }
         }
+        ToggleRow("Vibrate", null, set.vibrate, Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp)) { onChange(set.copy(vibrate = it)) }
     }
 }
 
@@ -454,24 +484,21 @@ private fun SoundRow(name: String, note: String, selected: Boolean, onClick: () 
 }
 
 @Composable
-private fun More(set: AlarmSet, onChange: (AlarmSet) -> Unit) {
-    SectionTitle("If you don't answer")
-    Text("Each alarm rings for", color = shades.moonSoft, style = Type.body)
-    Spacer(Modifier.height(10.dp))
-    Choice(RING_MINUTES, set.ringMinutes, { "$it min" }, { onChange(set.copy(ringMinutes = it)) })
+private fun Unanswered(set: AlarmSet, opened: MutableState<String>, onChange: (AlarmSet) -> Unit) {
     val takesOver = set.slots().size > 1 && set.every <= set.ringMinutes
-    AnimatedVisibility(takesOver) {
-        Text(
-            "The next one takes over before that, so it keeps ringing until you stop it.", Modifier.padding(top = 10.dp),
-            color = shades.moonSoft, style = Type.small,
-        )
+    Fold("If you don't answer", if (takesOver) "It keeps ringing" else "Each one rings for ${set.ringMinutes} min", opened) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text("Each alarm rings for", color = shades.moonSoft, style = Type.body)
+            Spacer(Modifier.height(10.dp))
+            Choice(RING_MINUTES, set.ringMinutes, { "$it min" }, { onChange(set.copy(ringMinutes = it)) })
+            AnimatedVisibility(takesOver) {
+                Text(
+                    "The next one takes over before that, so it keeps ringing until you stop it.", Modifier.padding(top = 10.dp),
+                    color = shades.moonSoft, style = Type.small,
+                )
+            }
+        }
     }
-    ToggleRow("Vibrate", null, set.vibrate, Modifier.padding(top = 20.dp)) { onChange(set.copy(vibrate = it)) }
-    OutlinedTextField(
-        set.name, { if (it.length <= 40) onChange(set.copy(name = it)) },
-        Modifier.fillMaxWidth().padding(top = 16.dp), textStyle = Type.body, singleLine = true,
-        label = { Text("Name (optional)", style = Type.small) }, shape = RoundedCornerShape(20.dp),
-    )
 }
 
 private val RING_MINUTES = listOf(1, 2, 5, 10)

@@ -13,6 +13,9 @@ PART says what to try. Each can have an emulator of its own, which saves time.
              the six o'clock alarm ring over the lock screen, sleeps through the next one, lets the
              app update itself and wakes up to the new version the morning after.
     touches  Does what half-asleep fingers do after Stop, and makes sure that the rest still rings.
+    later    Gets up at six, switches off the rest, and goes back to bed: has that morning go on later,
+             in the app and on the alarm screen, while every other day stays as it is. Then a newer
+             version comes out, and a tap installs it.
     widgets  Puts all three widgets on the home screen, films them while they move, and sees to it that
              they do what they say, before, during and after a morning.
     update   Starts with an older version, whose widget is on the home screen, and lets it update itself.
@@ -262,6 +265,51 @@ def read_the_clock(page):
     make_sure(f"{page}: the clock at the top can be read", max(seen) - min(seen) > 400)
 
 
+# The app's pages
+
+
+def main_screen():
+    """Opens the app and goes back to its first page, whichever it was left on."""
+    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.ui.MainActivity")
+
+    def look():
+        seen = [words(node) for node in nodes()]
+        if "Back" in seen:
+            shell("input keyevent KEYCODE_BACK; sleep 1")
+            return False
+        # Up to version 1.2 there was no More, as everything was on this page.
+        return "More" in seen or "Settings" in seen
+
+    until("the main screen", look)
+
+
+def behind_more():
+    tap("More")
+    until("what is behind More", lambda: find("Your alarms"))
+
+
+def open_page(name):
+    main_screen()
+    if find("More") is not None:
+        behind_more()
+    tap(name, scroll=True)
+
+
+def follow_the_hint(action):
+    """The app says what is still to be done on a new phone. Behind More that is one thing after the other."""
+    main_screen()
+    if find("More") is not None:
+        behind_more()
+
+        def look():
+            if find(action) is not None:
+                return True
+            tap("Done|Not now")
+
+        until(f"the hint with '{action}'", look)
+    tap(action, scroll=True)
+
+
 def spare_the_eyes():
     """The alarm screen is dark, however loud the alarm has got, and leaves the brightness to the phone."""
     dots = picture_of((0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:]))).dots()
@@ -403,15 +451,9 @@ def add_from_the_page(kind):
 
 
 def add_the_widget():
-    tap("Choose a widget|Add widget", scroll=True)
-    # Version 1.1 had only one, and no page for it.
-    if until("a way to add it", lambda: find("Add to home screen|Add automatically|What Alarm switch looks like")).get("content-desc"):
-        add_from_the_page("Alarm switch")
-        tap("Back")
-    else:
-        tap("Add to home screen|Add automatically")
-        until("the app again", lambda: find("Settings"))
-        time.sleep(2)
+    follow_the_hint("Choose a widget")
+    add_from_the_page("Alarm switch")
+    tap("Back")
     shell("input keyevent KEYCODE_HOME")
     until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
     # In a hurry, the home screen of the emulator once put the same one there twice. Then Android only draws one of them.
@@ -717,7 +759,7 @@ def recorded():
 
 def the_record_is_complete():
     """After a morning on which every alarm was meant to ring, and to ring on time."""
-    read_the_record("25 alarms rang, 6:00 to 8:00 AM\\.")
+    read_the_record("Today: 25 alarms rang, 6:00 to 8:00 AM\\.")
     lines = recorded()
     print(*(f"    {at}  {text}" for at, text in lines), sep="\n", flush=True)
     rang = [at for at, text in lines if text.startswith("Rang")]
@@ -727,16 +769,17 @@ def the_record_is_complete():
 
 
 def read_the_record(*expected):
-    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.ui.MainActivity")
-    until("the main screen", lambda: find("Settings"))
+    main_screen()
+    shot("8-main-screen")
+    behind_more()
     for _ in range(4):
         shell("input swipe 200 1800 200 400 300")
-    shot("8-main-screen-below")
-    until("the record on the main screen", lambda: find("What happened"))
+    until("the way to the record", lambda: find("What happened"))
+    shot("9-more")
     seen = [words(node) for node in nodes()]
-    tap(".* alarms? rang.*")
+    tap("What happened")
     until("the whole record", lambda: find("Share"))
-    shot("9-record")
+    shot("10-record")
     seen += [words(node) for node in nodes()]
     for line in expected:
         make_sure(f"the record says: {line}", any(re.fullmatch(line, text) for text in seen))
@@ -1003,12 +1046,13 @@ def install_it_now(apk, folder, allow_first):
         until("word of the newer version", lambda: find(f"Version {newer['name']} is ready"), 60)
         shot("3-ready")
         if allow_first:
-            tap("Allow", scroll=True)
+            follow_the_hint("Allow")
             tap("Always allow")
             until("Android to allow it", allowed)
             shot("4-allowed")
             shell("input keyevent KEYCODE_BACK")
             until("the app again", lambda: APP in on_top())
+            main_screen()
             shell("input swipe 200 500 200 1900 100")
         tap("Install now", scroll=True)
         if not allow_first:
@@ -1016,21 +1060,105 @@ def install_it_now(apk, folder, allow_first):
             shot("5-question")
             tap("Always allow")
         until("the new version", installed, 90, 3)
+    older = json.loads((apk.parent / "latest.json").read_text())["name"]
     way = "" if allow_first else ", with Android asking on the way,"
-    first_ring(monday, f"a tap on Install now{way} installs {newer['name']}, and Monday is still set")
+    first_ring(monday, f"a tap on Install now{way} leads from {older} to {newer['name']}, and Monday is still set")
     make_sure("from now on it may update itself", allowed())
 
-    def number():
-        node = find(f"Version {newer['name']}")
-        if node is None:
-            shell("input swipe 200 1700 200 700 400")
-        return node
-
-    shell(f"am start -W -n {APP}/.ui.MainActivity")
-    tap("Settings")
-    until("its number in the settings", number)
+    open_page("Settings")
+    until("its number in the settings", lambda: find(f"Version {newer['name']}"))
     shot("6-settings")
     say("and the settings say so")
+
+
+# Back to bed
+
+
+def back_to_bed(monday):
+    """Somebody is up at six and has switched off the rest. Then they get tired again."""
+    wake_up(0, 6, 0)
+    tap("I'm up")
+    tap("Yes, I'm up", hold=1500)
+    first_ring(monday + DAY, "whoever is up at six has the rest of Monday switched off")
+    main_screen()
+    shot("1-up")
+    tap("Change time")
+    until("the times to choose from", lambda: find("First alarm today"))
+    # They are still sliding in.
+    time.sleep(1)
+    shot("2-from-when")
+    tap("7:00 AM")
+    first_ring(monday + 3600, "two taps in the app, and Monday goes on at seven")
+    make_sure("every five minutes", rings()[1:3] == [monday + 3900, monday + 4200])
+    until("the main screen to say so", lambda: find("Only today\\. Usually 6:00 AM"))
+    shot("3-from-seven")
+    go_home()
+    until("the widget to say so", lambda: find("7:00 to 8:00 AM"))
+    until("the widget to be lit", lambda: painted(find("Alarm switch"), LIT), 10)
+    shot("4-widget")
+
+
+def sleep_longer(monday):
+    """Nobody has to open the app for it, as the alarm screen offers the same after Stop."""
+    choose_volume()
+    wake_up(0, 7, 0)
+    stop = tap("Stop")
+    longer = tap("Sleep longer")
+    until("the times to choose from", lambda: find("Sleep until"))
+    touch(longer)
+    touch(stop)
+    until_silence()
+    first_ring(monday + 3900, "at seven it rings, and touching the same two places again changes nothing")
+    shot("5-until-when")
+    tap("7:30 AM")
+    until("the answer", lambda: find("Rings again at 7:30 AM"))
+    first_ring(monday + 5400, "two taps on the alarm screen, and it stays quiet until half past")
+    until("the notification to say the same", lambda: "Next alarm at 7:30 AM" in shell("dumpsys notification --noredact"))
+    until("the alarm screen to go away", lambda: "RingActivity" not in on_top(), 30)
+
+    wake_up(0, 7, 30)
+    tap("Stop")
+    tap("Sleep longer")
+    tap("8:00 AM")
+    first_ring(monday + 7200, "at half past it rings, and can wait once more")
+    wake_up(0, 8, 0)
+    tap("Stop")
+    until("it to say that nothing is left", lambda: find("That was the last one"))
+    first_ring(monday + DAY, "at eight it rings for the last time, and Tuesday starts at six as ever")
+
+
+def start_later_tomorrow(tuesday):
+    travel(0, 21, 30)
+    main_screen()
+    tap("Change time")
+    until("the times to choose from", lambda: find("First alarm tomorrow"))
+    tap("Another time")
+    tap("7 o'clock")
+    tap("45 minutes")
+    time.sleep(1)
+    shot("6-another-time")
+    tap("Set")
+    first_ring(tuesday + 6300, "in the evening, any time can be picked for the next morning")
+    until("the main screen to say so", lambda: find("Only tomorrow\\. Usually 6:00 AM"))
+    tap("Change time")
+    tap("6:00 AM")
+    first_ring(tuesday, "and two taps bring back the usual one")
+
+
+def the_record_has_all_of_it():
+    read_the_record("Today: 4 alarms rang, 6:00 to 8:00 AM\\.")
+    lines = [text for _, text in recorded()]
+    print(*(f"    {line}" for line in lines), sep="\n", flush=True)
+    for line in (
+        "24 alarms switched off on the alarm screen: 6:05 to 8:00 AM.",
+        "13 alarms switched on in the app: 7:00 to 8:00 AM.",
+        "5 alarms switched off on the alarm screen: 7:05 to 7:25 AM.",
+        "5 alarms switched off on the alarm screen: 7:35 to 7:55 AM.",
+        "21 alarms switched off in the app: tomorrow, 6:00 to 7:40 AM.",
+        "21 alarms switched on in the app: tomorrow, 6:00 to 7:40 AM.",
+    ):
+        make_sure(f"the record says: {line}", line in lines)
+    say("the record has all of it")
 
 
 # Five real minutes
@@ -1255,6 +1383,16 @@ def touches(monday, _):
     shell("input keyevent KEYCODE_HOME")
 
 
+def later(apk, monday, newer):
+    add_the_widget()
+    back_to_bed(monday)
+    sleep_longer(monday)
+    start_later_tomorrow(monday + DAY)
+    the_record_has_all_of_it()
+    install_it_now(apk, newer, allow_first=True)
+    install_it_now(apk, newer, allow_first=False)
+
+
 def look_at_the_list():
     """The other way to get a widget is the phone's own list, which opens with a finger on an empty place."""
     go_home()
@@ -1278,7 +1416,7 @@ def look_at_the_list():
 
 def widgets(monday, _):
     read_the_clock("the main screen")
-    tap("Choose a widget", scroll=True)
+    open_page("Widgets")
     everything = 0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:])
     for i in range(4):
         time.sleep(1)
@@ -1289,7 +1427,8 @@ def widgets(monday, _):
     for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
         add_from_the_page(kind)
     tap("Back")
-    until("the main screen", lambda: find("Settings"))
+    until("the page before it", lambda: find("Your alarms"))
+    read_the_clock("the page behind More")
     go_home()
     time.sleep(3)
     shot("all-three")
@@ -1330,8 +1469,8 @@ def main():
     prepare()
     apk = this / "alarm-switch.apk"
     monday = set_the_alarms(apk)
-    parts = {"day": day, "touches": touches, "widgets": widgets, "update": functools.partial(update, apk), "morning": morning,
-             "sleep": sleep, "real": real}
+    parts = {"day": day, "touches": touches, "later": functools.partial(later, apk), "widgets": widgets,
+             "update": functools.partial(update, apk), "morning": morning, "sleep": sleep, "real": real}
     parts[part](monday, newer)
     no_crashes()
     say("nothing crashed")

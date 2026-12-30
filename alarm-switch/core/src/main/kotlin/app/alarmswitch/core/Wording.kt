@@ -68,11 +68,14 @@ class Wording(
 
     private fun midSentence(day: String) = if (day == "Today" || day == "Tomorrow") day.lowercase() else day
 
-    /** "today at 6:00 AM", "on Monday at 6:00 AM" */
-    fun moment(at: Instant, now: Instant): String {
+    /** "today", "on Monday" */
+    fun onDay(at: Instant, now: Instant): String {
         val day = dayInSentence(at, now)
-        return "${if (day == "today" || day == "tomorrow") day else "on $day"} at ${clock(at)}"
+        return if (day == "today" || day == "tomorrow") day else "on $day"
     }
+
+    /** "today at 6:00 AM", "on Monday at 6:00 AM" */
+    fun moment(at: Instant, now: Instant): String = "${onDay(at, now)} at ${clock(at)}"
 
     fun shortDay(on: LocalDate): String = on.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
@@ -173,6 +176,8 @@ data class Face(
     val steps: List<Step>,
     /** Whether one of these alarms has gone off already and the rest are still to come. */
     val begun: Boolean = false,
+    /** "6:00 AM", when they begin on other days, if they begin at another time on this one. */
+    val usual: String = "",
 ) {
     val on: Boolean get() = why == Why.ON
 
@@ -241,5 +246,8 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
             )
         },
         begun = underWay(look, now) != null,
+        usual = left.runs.takeIf { runs -> moves.any { it.run in runs } }
+            ?.mapNotNull { run -> set(run.setId)?.on(run.date, zone)?.firstOrNull()?.at }
+            ?.minOrNull()?.takeIf { it != first }?.let(words::clock).orEmpty(),
     )
 }
