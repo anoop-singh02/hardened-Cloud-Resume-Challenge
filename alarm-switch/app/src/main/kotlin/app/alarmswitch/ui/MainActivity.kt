@@ -79,15 +79,18 @@ private const val SETTINGS = "settings"
 private const val RECORD = "record"
 private const val WIDGETS = "widgets"
 
+/** The page that the last one in [path] was opened from. Up to version 1.2 the path was only that last page. */
+private fun before(path: String) = path.substringBeforeLast('/', missingDelimiterValue = HOME)
+
 @Composable
-private fun Pages(alarms: Alarms, book: Book) {
+internal fun Pages(alarms: Alarms, book: Book) {
     if (book.sets.isEmpty()) {
         Welcome(alarms)
         return
     }
     // The pages that led here, as in "home/more/edit:3". The edit page without a number is for a new set.
     var path by rememberSaveable { mutableStateOf(HOME) }
-    BackHandler(path != HOME) { path = path.substringBeforeLast('/') }
+    BackHandler(path != HOME) { path = before(path) }
 
     AnimatedContent(
         targetState = path,
@@ -100,7 +103,7 @@ private fun Pages(alarms: Alarms, book: Book) {
     ) { shown ->
         // A second tap on a page that is already on its way out leads nowhere.
         val go = { page: String -> if (path == shown) path = "$shown/$page" }
-        val back = { if (path == shown) path = shown.substringBeforeLast('/') }
+        val back = { if (path == shown) path = before(shown) }
         val edit = { id: Int? -> go(if (id == null) EDIT else "$EDIT:$id") }
         val page = shown.substringAfterLast('/')
         when (page.substringBefore(':')) {

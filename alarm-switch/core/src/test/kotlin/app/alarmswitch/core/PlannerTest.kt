@@ -518,6 +518,23 @@ class StartTest {
     }
 
     @Test
+    fun `on a day on which the clocks change, it begins at what they show`() {
+        val spring = LocalDate.of(2027, 3, 14)
+        val autumn = LocalDate.of(2027, 11, 7)
+        for (day in listOf(spring, autumn)) for (now in listOf(at(day.minusDays(1), 21), at(day, 0, 30), at(day, 6, 0, 20))) {
+            val later = daily.startAt(at(day, 7), now)
+            assertEquals(Triple("07:00", "09:00", 24), later.rings(day, now), "$day, moved at $now")
+            assertEquals(Triple("06:00", "09:00", 36), later.rings(day.plusDays(1)))
+        }
+        // In spring there is nothing between two and three.
+        val night = book(morning.copy(start = hm(1), end = hm(4), every = 30, days = DayOfWeek.entries.toSet()))
+        val now = at(spring, 0, 10)
+        assertEquals(listOf("01:00", "01:30", "03:00", "03:30", "04:00"), night.starts(now))
+        assertEquals(Triple("03:00", "04:00", 3), night.startAt(at(spring, 3), now).rings(spring, now))
+        assertEquals(Triple("03:15", "03:45", 2), night.startAt(momentNear(at(spring, 1), hm(2, 15), NEW_YORK), now).rings(spring, now))
+    }
+
+    @Test
     fun `another start on a day that was added leaves the day the alarms are for alone`() {
         val once = Book().save(AlarmSet(id = 0, start = hm(6), end = hm(8)), at(MONDAY, 5, 0), NEW_YORK).run {
             copy(sets = sets.map { it.copy(onceOn = tuesday) }, extras = setOf(RunKey(1, MONDAY)))

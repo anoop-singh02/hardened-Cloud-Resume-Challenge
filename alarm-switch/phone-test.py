@@ -269,18 +269,21 @@ def read_the_clock(page):
 
 
 def main_screen():
-    """Opens the app and goes back to its first page, whichever it was left on."""
+    """Opens the app and goes back to its first page, whichever it was left on. Gives how many pages that took."""
     shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.ui.MainActivity")
+    left = []
 
     def look():
         seen = [words(node) for node in nodes()]
         if "Back" in seen:
             shell("input keyevent KEYCODE_BACK; sleep 1")
+            left.append(seen)
             return False
         # Up to version 1.2 there was no More, as everything was on this page.
         return "More" in seen or "Settings" in seen
 
     until("the main screen", look)
+    return len(left)
 
 
 def behind_more():
@@ -993,6 +996,9 @@ def a_morning_with_them(monday):
 
 def come_from_the_last_version(folder, monday):
     add_the_widget()
+    open_page("Settings")
+    until("the settings", lambda: find("Updates"))
+    go_home()
     time.sleep(4)
     shot("1-before")
     place = area_of("Alarm switch")
@@ -1010,6 +1016,10 @@ def come_from_the_last_version(folder, monday):
     until("it to go dark", lambda: painted(find("Alarm switch"), DARK), 10)
     watch("the old widget goes on", knob, place)
     first_ring(monday, "and on, and it moves like a new one")
+    left = main_screen()
+    shot("3-opened-again")
+    say(f"the settings were open in the old version, and the new one opens {'with them, and Back leads to' if left else 'on'} its main page")
+    go_home()
     offered = shell("dumpsys appwidget")
     make_sure("Android knows the new widgets", all(f"{APP}/.widget.{name}" in offered or f"{APP}/{APP}.widget.{name}" in offered for name in ("SunWidget", "WeekWidget")))
     choose_volume()

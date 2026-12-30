@@ -2,6 +2,14 @@ package app.alarmswitch
 
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -15,6 +23,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.ui.MainActivity
+import app.alarmswitch.ui.Pages
+import app.alarmswitch.ui.Shades
+import app.alarmswitch.ui.SwitchTheme
 import kotlin.test.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -82,6 +93,30 @@ class PagesTest {
             }
             way()
             isOpen("Change time")
+        }
+    }
+
+    /** All that is left of the open pages if version 1.2 was open when this one took its place: the last one, not the way there. */
+    private class LeftOpen(private var page: String?) : SaveableStateRegistry by SaveableStateRegistry(null, { true }) {
+        override fun consumeRestored(key: String) = page?.let { mutableStateOf(it) }.also { page = null }
+    }
+
+    @Test
+    fun `a page that version 1 2 left open leads back to the main page`() {
+        night.with(MORNING)
+        for ((page, title) in listOf("settings" to "Updates", "widgets" to "Alarm sun", "record" to "What happened", "edit:1" to "Change alarms")) for (byHand in listOf(true, false)) {
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    key(page, byHand) {
+                        CompositionLocalProvider(LocalSaveableStateRegistry provides remember { LeftOpen(page) }) {
+                            SwitchTheme(remember { Shades(night.alarms.palette()) }) { Pages(night.alarms, night.alarms.book.collectAsState().value) }
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithText(title).assertExists(page)
+            if (byHand) tap(if (title == "Change alarms") "Close" else "Back") else compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("Change time").assertExists("back from $page")
         }
     }
 
