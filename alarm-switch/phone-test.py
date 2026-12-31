@@ -1056,18 +1056,22 @@ def touch_them_by_accident(monday):
 
 def read_the_clocks():
     """Two of the widgets tell the time. Android moves them, and nothing that the app does may stop that."""
-    def says(part, widget):
-        turn_to(widget)
-        node = on_the_widget(part, widget)
-        return "nothing" if node is None else words(node)
-
     def right():
-        shown = says("time", "Alarm clock"), says("date", "Alarm clock"), says("hands", "Alarm dial")
-        at = time.gmtime(now())
-        print(f"    At {time.strftime('%H:%M:%S', at)} the clock and the dial say", *shown, sep=" | ", flush=True)
-        return shown == (f"{at.tm_hour % 12 or 12}:{at.tm_min:02}", time.strftime("%A, %B ", at) + str(at.tm_mday), time.strftime("%H:%M", at))
+        turn_to(widget)
+        before = now()
+        node = on_the_widget(part, widget)
+        # A look at the screen takes seconds, and a minute can end meanwhile.
+        moments = [time.gmtime(at) for at in (before, now())]
+        shown = "nothing" if node is None else words(node)
+        print(f"    From {' to '.join(time.strftime('%H:%M:%S', at) for at in moments)}, the {part} on the {widget}: {shown}", flush=True)
+        return shown in [written(at) for at in moments]
 
-    until("the clocks to be right", right, 60)
+    for part, widget, written in (
+        ("time", "Alarm clock", lambda at: f"{at.tm_hour % 12 or 12}:{at.tm_min:02}"),
+        ("date", "Alarm clock", lambda at: time.strftime("%A, %B ", at) + str(at.tm_mday)),
+        ("hands", "Alarm dial", lambda at: time.strftime("%H:%M", at)),
+    ):
+        until(f"the {part} on the {widget} to be right", right, 60)
     say("the clock and the dial tell the right time")
 
 
