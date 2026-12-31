@@ -71,7 +71,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, later, widgets, update, morning, sleep]
+        part: [day, touches, later, widgets, update, morning, sleep,
+               black-with-3-a, black-with-3-b, black-with-any-a, black-with-any-b, black-without-3-a, black-without-any-a]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -121,7 +122,14 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
+        if: ${{ !startsWith(matrix.part, 'black') }}
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
+      # Only for now, to find out why the home screen stayed black once.
+      - name: Start the home screen again and again
+        if: ${{ startsWith(matrix.part, 'black') }}
+        run: |
+          IFS=- read -r _ widget pause _ <<< "${{ matrix.part }}"
+          python3 black-home.py "$widget" "$pause" "$RUNNER_TEMP/this"
       # Only for looking at it from where this is written. It goes again before this is merged.
       - name: Show the pictures
         if: always()
