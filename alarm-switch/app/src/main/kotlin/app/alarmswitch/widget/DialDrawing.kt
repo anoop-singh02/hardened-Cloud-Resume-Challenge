@@ -39,7 +39,7 @@ internal class DialDrawing(context: Context, scene: Scene, palette: Palette) : W
     val bright = face.on || ringing != null
     private val light = if (bright) 1f else 0f
 
-    override val shown get() = listOf(face, ringing)
+    override val shown get() = listOf(face.copy(soon = false), ringing)
 
     @RequiresApi(BAKLAVA)
     override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =

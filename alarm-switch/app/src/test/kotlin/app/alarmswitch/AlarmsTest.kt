@@ -24,6 +24,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -41,6 +42,16 @@ class AlarmsTest {
     @get:Rule val night = Night(june(7, 21, 10))
 
     private fun flip(on: Boolean) = night.tap(if (on) TapReceiver.SWITCH_ON else TapReceiver.SWITCH_OFF)
+
+    private val Notification.text get() = extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
+    /** For what the app does on another thread. */
+    private fun waitUntil(isTrue: () -> Boolean) {
+        val end = System.nanoTime() + 5_000_000_000
+        while (!isTrue() && System.nanoTime() < end) Thread.sleep(10)
+        assertTrue(isTrue())
+        night.settle()
+    }
 
     @Test
     fun `Android is given the next sixty alarms`() {
@@ -106,11 +117,14 @@ class AlarmsTest {
         night.with(MORNING)
         night.nextRing()
         night.nextRing()
-        night.alarms.finish(Where.ALARM_SCREEN)
+        night.alarms.end(Where.ALARM_SCREEN)
         night.settle()
         assertNull(RingService.ringing.value)
         assertEquals(june(9, 6), night.rings().first())
         assertEquals(emptyList(), night.notices())
+        // Once it is over, or long before the next one, the same does nothing.
+        night.alarms.end(Where.ALARM_SCREEN)
+        assertEquals(june(9, 6), night.rings().first())
     }
 
     // On 28 December 2026 the first alarm was stopped, and the 24 after it stayed silent.
@@ -193,23 +207,68 @@ class AlarmsTest {
 
         // Only this ends a morning early, and only that one.
         repeat(4) { night.nextRing() }
-        night.alarms.finish(Where.ALARM_SCREEN)
+        night.alarms.end(Where.ALARM_SCREEN)
         night.settle()
         assertEquals(june(16, 6), night.rings().first())
     }
 
     @Test
-    fun `I'm up in a notification asks before it switches anything off`() {
+    fun `I'm up in a notification makes it quiet, and the one after that asks`() {
         night.with(MORNING)
         night.nextRing()
-        val question = RingActivity.ask(night.app, Where.NOTIFICATION).let { shadowOf(it).savedIntent }
-        assertTrue(night.press("I'm up")!!.filterEquals(question))
-        assertEquals(june(8, 6, 5), night.rings().first())
-
+        val saying = RingActivity.ask(night.app, Where.NOTIFICATION).let { shadowOf(it).savedIntent }
+        assertTrue(night.press("I'm up")!!.filterEquals(saying))
         night.press("Stop")
         assertEquals(listOf("Next alarm at 6:05 AM"), night.notices())
-        assertTrue(night.press("I'm up")!!.filterEquals(question))
         assertEquals(june(8, 6, 5), night.rings().first())
+
+        // This is what that screen does as soon as it opens.
+        val screen = Robolectric.buildActivity(RingActivity::class.java, night.press("I'm up")).setup()
+        waitUntil { night.rings().first() == june(8, 6, 10) }
+        assertEquals(listOf("Next alarm at 6:10 AM"), night.notices())
+        assertEquals("It asks if you're really up", night.notice("Next alarm at 6:10 AM")!!.text)
+        assertEquals(emptyList(), night.notice("Next alarm at 6:10 AM")!!.actions.orEmpty().toList())
+        // The phone was turned, or Android had to make room. That is not said once more.
+        screen.recreate()
+        night.at(june(8, 6, 4))
+        assertEquals(june(8, 6, 10), night.rings().first())
+        screen.pause().stop().destroy()
+
+        night.nextRing()
+        assertEquals(listOf("Are you up?"), night.notices())
+        assertEquals("Next one at 6:15 AM, 22 left", night.notice("Are you up?")!!.text)
+        assertTrue(night.press("I'm up")!!.filterEquals(saying))
+        assertEquals(june(8, 6, 15), night.rings().first())
+        night.press("Not yet")
+        assertNull(RingService.ringing.value)
+        assertEquals(listOf("Next alarm at 6:15 AM"), night.notices())
+        assertEquals(june(8, 6, 15), night.rings().first())
+    }
+
+    @Test
+    fun `the last alarm of a morning rings even after I'm up, and has nothing to ask`() {
+        night.with(MORNING)
+        repeat(24) { night.nextRing() }
+        night.alarms.up(Where.NOTIFICATION)
+        night.settle()
+        assertEquals("It is the last one", night.notice("Next alarm at 8:00 AM")!!.text)
+        assertEquals(june(8, 8), night.nextRing())
+        assertEquals(listOf("8:00 AM alarm"), night.notices())
+        night.press("Stop")
+        assertEquals(june(9, 6), night.rings().first())
+        assertEquals("25 alarms rang, 6:00 to 8:00 AM.", night.alarms.diary.events.value.lastMorning(night.app.wording(), NEW_YORK)?.text)
+    }
+
+    @Test
+    fun `the phone starts again while it is quiet, and the alarm that asks still comes`() {
+        night.with(MORNING)
+        night.nextRing()
+        night.alarms.up(Where.ALARM_SCREEN)
+        night.settle()
+        night.restart(june(8, 6, 7))
+        assertEquals(june(8, 6, 10), night.nextRing())
+        assertEquals(listOf("Are you up?"), night.notices())
+        assertFalse(night.record().any { "did not ring" in it })
     }
 
     @Test
@@ -221,7 +280,7 @@ class AlarmsTest {
         night.nextRing()
         night.nextRing()
         night.at(june(8, 6, 10, 20))
-        night.alarms.finish(Where.ALARM_SCREEN)
+        night.alarms.end(Where.ALARM_SCREEN)
         night.settle()
         assertEquals(
             listOf(

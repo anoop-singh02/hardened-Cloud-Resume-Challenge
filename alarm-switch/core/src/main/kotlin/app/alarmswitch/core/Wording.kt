@@ -119,6 +119,17 @@ class Wording(
     /** "the other 24", or "the last one". */
     fun others(rest: Stretch): String = if (rest.count == 1) "the last one" else "the other ${rest.count}"
 
+    /** "all 25", or "the 6:00 AM alarm". */
+    fun all(stretch: Stretch): String = if (stretch.count == 1) "the ${clock(stretch.first.at)} alarm" else "all ${stretch.count}"
+
+    /** "24 more are set until 8:00 AM." */
+    fun more(rest: Stretch): String =
+        (if (rest.count == 1) "One more is set, at " else "${rest.count} more are set until ") + "${clock(rest.last.at)}."
+
+    /** What comes after "I'm up" and a few quiet minutes. The [last] alarm has nothing left to ask about. */
+    fun afterUp(last: Boolean): String =
+        if (last) "Then it rings one last time." else "Then it rings once more and asks if you're really up."
+
     /** "They ring from 6:05 to 8:00 AM." */
     fun times(rest: Stretch): String =
         (if (rest.count == 1) "It rings at " else "They ring from ") + "${range(rest.first.at, rest.last.at)}."
@@ -178,6 +189,10 @@ data class Face(
     val begun: Boolean = false,
     /** "6:00 AM", when they begin on other days, if they begin at another time on this one. */
     val usual: String = "",
+    /** After "I'm up": the next one asks whether that is true. */
+    val asks: Boolean = false,
+    /** The first one is near, so people are asleep. Nothing is switched off without asking then. */
+    val soon: Boolean = false,
 ) {
     val on: Boolean get() = why == Why.ON
 
@@ -198,7 +213,7 @@ data class Face(
 
     val detail: String
         get() = when (why) {
-            Why.ON -> "$day, $count"
+            Why.ON -> if (asks) "Asks if you're up" else "$day, $count"
             // The headline has already said "off".
             Why.PAUSED -> back.removePrefix("Off ").replaceFirstChar { it.uppercase() }
             else -> back
@@ -247,6 +262,8 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
             )
         },
         begun = underWay(look, now) != null,
+        asks = look.on && left.count > 1 && asks(left.first),
+        soon = soon(look, now) != null,
         usual = left.runs.takeIf { runs -> moves.any { it.run in runs } }
             ?.mapNotNull { run -> set(run.setId)?.on(run.date, zone)?.firstOrNull()?.at }
             ?.minOrNull()?.takeIf { it != first }?.let(words::clock).orEmpty(),

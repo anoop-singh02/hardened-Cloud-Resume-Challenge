@@ -28,7 +28,7 @@ class SwitchTile : TileService() {
             face.why == Why.EMPTY -> startActivityAndCollapse(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
-            face.begun -> startActivityAndCollapse(RingActivity.ask(this, Where.TILE))
+            face.begun || face.soon -> startActivityAndCollapse(RingActivity.ask(this, Where.TILE))
             else -> alarms.switch(!face.on, Where.TILE)
         }
         show()

@@ -83,17 +83,21 @@ import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Face
 import app.alarmswitch.core.Palette
-import app.alarmswitch.core.Stretch
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.Why
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.asks
+import app.alarmswitch.core.asksAt
 import app.alarmswitch.core.face
+import app.alarmswitch.core.guarded
 import app.alarmswitch.core.lastMorning
 import app.alarmswitch.core.look
 import app.alarmswitch.core.momentNear
 import app.alarmswitch.core.startAt
 import app.alarmswitch.core.starts
 import app.alarmswitch.core.underWay
+import app.alarmswitch.core.wouldAsk
+import app.alarmswitch.ring.RingService
 import app.alarmswitch.sky
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
@@ -112,7 +116,7 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int) -> Unit, onRec
     val words = LocalContext.current.wording()
     val face = remember(book, now) { book.face(now, zone, words) }
     val look = remember(book, now) { book.look(now, zone) }
-    val silence = rememberCaution(alarms, book, now, words)
+    val switchOff = rememberSwitchOff(alarms, book, now, words)
     val left = look.left
     var asked by rememberSaveable { mutableStateOf(false) }
     val choosing = asked && left != null
@@ -165,11 +169,7 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int) -> Unit, onRec
                     } else {
                         val switch = @Composable { modifier: Modifier ->
                             LampSwitch(
-                                face.on,
-                                { on ->
-                                    if (on) alarms.later { switch(true) }
-                                    else silence(face.begun) { if (underWay() != null) finish(Where.APP) else switch(false) }
-                                },
+                                face.on, { on -> if (on) alarms.later { switch(true) } else switchOff { switch(false) } },
                                 face.spoken, modifier, height = 82.dp,
                             )
                         }
@@ -255,6 +255,7 @@ private fun NextAlarms(face: Face, onTime: () -> Unit, largest: Int, modifier: M
         val note = when {
             face.why == Why.SKIPPED -> "Off. ${face.back}"
             !face.on -> face.back
+            face.asks -> "At ${face.digits} it asks if you're really up."
             face.usual.isNotEmpty() -> "Only ${face.dayInSentence}. Usually ${face.usual}"
             else -> ""
         }
@@ -357,26 +358,65 @@ internal fun Prompt(
 }
 
 /**
- * Switches something off, but asks first if a morning is under way and the rest of it would fall silent. People are
- * half asleep then.
+ * Switches something off, but asks first if a morning would fall silent that has begun, or is about to. People are
+ * asleep then, or half asleep.
  */
 @Composable
-internal fun rememberCaution(alarms: Alarms, book: Book, now: Instant, words: Wording): (Boolean, Alarms.() -> Unit) -> Unit {
-    var asking by remember { mutableStateOf<(Alarms.() -> Unit)?>(null) }
+internal fun rememberCaution(alarms: Alarms, book: Book, now: Instant, words: Wording): (Alarms.() -> Unit) -> Unit {
+    val zone = ZoneId.systemDefault()
+    val rest = remember(book, now) { book.guarded(now, zone) }
+    val begun = remember(book, now) { book.underWay(now, zone) != null }
+    // Once the first alarm has gone off, a question from before that is out of date.
+    var asking by remember(begun) { mutableStateOf<(Alarms.() -> Unit)?>(null) }
     asking?.let { work ->
-        val rest = remember(book, now) { book.underWay(now, ZoneId.systemDefault()) }
-        if (rest == null) asking = null else AreYouUp(rest, words, onYes = { alarms.later(work) }, onClose = { asking = null })
+        if (rest == null) asking = null else Caution(
+            "Switch off ${if (begun) words.others(rest) else words.all(rest)}?",
+            (if (begun) "This morning isn't over. " else "") + words.times(rest),
+            no = if (rest.count == 1) "Keep it on" else "Keep them on", yes = if (begun) "Yes, I'm up" else "Switch off",
+            onYes = { alarms.later(work) }, onClose = { asking = null },
+        )
     }
-    return { begun, work -> if (begun) asking = work else alarms.later(work) }
+    return { work -> if (rest != null) asking = work else alarms.later(work) }
 }
 
+/**
+ * The same for what the big switch does. In a morning that has begun, the first yes only makes it quiet for a while.
+ * Whoever says so again before an alarm has asked, or while it does, has touched the switch twice and is awake.
+ */
 @Composable
-private fun AreYouUp(rest: Stretch, words: Wording, onYes: () -> Unit, onClose: () -> Unit) {
+internal fun rememberSwitchOff(alarms: Alarms, book: Book, now: Instant, words: Wording): (Alarms.() -> Unit) -> Unit {
+    val zone = ZoneId.systemDefault()
+    val caution = rememberCaution(alarms, book, now, words)
+    val ringing by RingService.ringing.collectAsStateWithLifecycle()
+    val saidSo = book.asksAt(now) != null || ringing?.let(book::asks) == true
+    // With only one left, there is nothing that could be quiet before it.
+    val rest = remember(book, now) { book.underWay(now, zone)?.takeIf { it.count > 1 } }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) {
+        if (rest == null) asking = false else book.wouldAsk(now, zone)!!.let { until ->
+            Caution(
+                "Are you up?", "It stays quiet until ${words.clock(until)}. ${words.afterUp(last = until == rest.last.at)}",
+                no = "Not yet", yes = "Yes, I'm up", onYes = { alarms.later { up(Where.APP) } }, onClose = { asking = false },
+            )
+        }
+    }
+    return { work ->
+        when {
+            rest != null && !saidSo -> asking = true
+            book.guarded(now, zone) != null -> caution { end(Where.APP) }
+            else -> alarms.later(work)
+        }
+    }
+}
+
+/** The answer that changes nothing is the one that is easier to reach. */
+@Composable
+private fun Caution(title: String, text: String, no: String, yes: String, onYes: () -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Switch off ${words.others(rest)}?", style = Type.title.copy(fontSize = 24.sp)) },
-        text = { Text("This morning isn't over. ${words.times(rest)}", style = Type.body) },
-        confirmButton = { TextButton(onClose) { Text(if (rest.count == 1) "Keep it on" else "Keep them on", style = Type.button) } },
-        dismissButton = { TextButton({ onYes(); onClose() }) { Text("Yes, I'm up", style = Type.button) } },
+        title = { Text(title, style = Type.title.copy(fontSize = 24.sp)) },
+        text = { Text(text, style = Type.body) },
+        confirmButton = { TextButton(onClose) { Text(no, style = Type.button) } },
+        dismissButton = { TextButton({ onYes(); onClose() }) { Text(yes, style = Type.button) } },
     )
 }

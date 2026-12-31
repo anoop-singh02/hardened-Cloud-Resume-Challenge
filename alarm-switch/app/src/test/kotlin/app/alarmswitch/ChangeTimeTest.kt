@@ -58,7 +58,7 @@ class ChangeTimeTest {
         night.with(daily)
         repeat(2) { night.nextRing() }
         night.at(june(8, 6, 5, 12))
-        night.alarms.finish(Where.ALARM_SCREEN)
+        night.alarms.end(Where.ALARM_SCREEN)
         night.settle()
         assertEquals(june(9, 6), night.rings().first())
 

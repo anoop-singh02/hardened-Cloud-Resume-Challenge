@@ -17,8 +17,8 @@ import app.alarmswitch.tap
 import app.alarmswitch.ui.MainActivity
 
 /**
- * What one tap on a widget does. While an alarm rings it stops that one, and until the last alarm of
- * the morning it asks before it switches off the rest, so a second tap can never do any harm.
+ * What one tap on a widget does. While an alarm rings it stops that one. From shortly before the first alarm
+ * of a morning until the last it never switches anything off by itself, so no tap can do any harm.
  */
 internal class Turn(context: Context, scene: Scene, private val palette: Palette) {
     private val face = scene.face
@@ -29,7 +29,7 @@ internal class Turn(context: Context, scene: Scene, private val palette: Palette
 
     val onTap: PendingIntent = when {
         stops -> tap(context, TapReceiver.STOP, Where.WIDGET)
-        face.begun -> RingActivity.ask(context, Where.WIDGET)
+        face.begun || face.soon -> RingActivity.ask(context, Where.WIDGET)
         face.why == Why.EMPTY -> openApp(context)
         else -> tap(context, if (face.on) TapReceiver.SWITCH_OFF else TapReceiver.SWITCH_ON, Where.WIDGET)
     }

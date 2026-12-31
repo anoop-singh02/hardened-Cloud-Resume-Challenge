@@ -22,13 +22,13 @@ import app.alarmswitch.ui.SwitchTheme
 
 /**
  * The alarm screen. Android opens it over the lock screen and turns the display on for it. "I'm up"
- * outside the app opens it too, because it asks before it switches anything off.
+ * outside the app opens it too, because it has to say, or ask, what that leads to.
  *
  * It is dark and leaves the brightness to the phone, because it is the first thing that somebody
  * sees who has just been asleep.
  */
 class RingActivity : ComponentActivity() {
-    private var asked by mutableStateOf<Asked?>(null)
+    private var said by mutableStateOf<After?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +40,7 @@ class RingActivity : ComponentActivity() {
         setContent {
             // A sleepy swipe must not hide the Stop button.
             BackHandler {}
-            SwitchTheme(shades) { RingScreen(asked, onClose = ::finish) }
+            SwitchTheme(shades) { RingScreen(said, onClose = ::finish) }
         }
     }
 
@@ -50,10 +50,7 @@ class RingActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent) {
-        if (intent.action != ASK) return
-        val where = Where.valueOf(intent.identifier!!)
-        RingService.stop(where)
-        asked = Asked(where)
+        if (intent.action == ASK) said = Alarms.of(this).imUp(Where.valueOf(intent.identifier!!))
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when (keyCode) {
@@ -65,7 +62,7 @@ class RingActivity : ComponentActivity() {
     companion object {
         private const val ASK = "app.alarmswitch.ASK"
 
-        /** "I'm up", said [where]. Stops the alarm that is ringing, if any, and asks about the ones after it. */
+        /** "I'm up", said [where]. Before a morning begins it asks whether to switch that off. */
         fun ask(context: Context, where: Where): PendingIntent = PendingIntent.getActivity(
             context, 0, Intent(context, RingActivity::class.java).setAction(ASK).setIdentifier(where.name),
             PendingIntent.FLAG_IMMUTABLE,

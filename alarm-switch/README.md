@@ -6,7 +6,8 @@ You say when to wake up once, for example 6:00 to 8:00 every 5 minutes on weekda
 the alarms set themselves, each one a little louder than the one before. A widget turns all of them
 off or on with one tap, and off means the next morning only, so nobody has to remember to turn them
 back on. A single morning can also start later, even after its first alarm has rung: that takes two
-taps in the app, or two on the alarm screen after Stop.
+taps in the app, or two on the alarm screen after Stop. And whoever says "I'm up" is asked once more
+ten minutes later, because people say that in their sleep.
 
 It needs Android 14 or newer and was made for a Pixel 10 Pro on Android 17. It has nothing to do
 with the rest of this repository, and nothing outside this folder and
@@ -93,9 +94,11 @@ Five rules hold everywhere:
 - The switch changes exactly the alarms it shows, never others.
 - An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
   turned down, or with its sound file gone.
-- Once a morning has begun, no single touch switches off any of it. Whoever stops the first alarm is
-  half asleep, and may touch the same place twice. So "I'm up" asks first, "Sleep longer" asks until
-  when, and touching the same place again answers neither.
+- Nothing that somebody does half asleep ends a morning. Whoever stops the first alarm may touch the
+  same place twice, or say "I'm up" and sleep on. So "I'm up" only makes it quiet for about ten
+  minutes. Then the next alarm rings and asks, and only a long yes there switches off the rest. Without
+  an answer, all of them ring. Whoever is wide awake can end it sooner, with the switch in the app and
+  two yeses. In the three hours before the first alarm, every switch asks first.
 - The alarm screen is dark and leaves the brightness to the phone, however loud the alarm has got. It
   is the first thing somebody sees who was asleep a moment ago.
 - The main page has the next alarms, the switch, and two buttons. What not every day needs is behind

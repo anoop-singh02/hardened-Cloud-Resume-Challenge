@@ -31,7 +31,7 @@ data class DayFace(
     val digits: String,
     /** "Monday, 25 alarms from 6:00 AM", for screen readers. */
     val spoken: String,
-    /** Whether a tap has to ask first, because it would silence the rest of a morning. */
+    /** Whether a tap has to ask first, because it would silence a morning that has begun, or soon will. */
     val asks: Boolean = false,
 ) {
     val date: LocalDate get() = LocalDate.ofEpochDay(epochDay)
@@ -43,7 +43,7 @@ fun Book.scene(now: Instant, zone: ZoneId, words: Wording, ringing: Occurrence? 
     return Scene(
         // No widget says how long it is until the next alarm, and that changes every minute.
         face = face(now, zone, words).copy(wait = ""),
-        week = week(now, zone).map { words.face(it, today).copy(asks = isUnderWay(it.date, now, zone)) },
+        week = week(now, zone).map { words.face(it, today).copy(asks = asksFirst(it.date, now, zone)) },
         ringing = ringing?.let { "${words.clock(it.at)} alarm" },
     )
 }

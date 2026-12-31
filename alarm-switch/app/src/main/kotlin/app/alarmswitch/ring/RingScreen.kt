@@ -60,12 +60,17 @@ import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Stretch
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.asks
+import app.alarmswitch.core.asksAt
+import app.alarmswitch.core.guarded
 import app.alarmswitch.core.restAfter
 import app.alarmswitch.core.ringAgain
 import app.alarmswitch.core.ringing
+import app.alarmswitch.core.soon
 import app.alarmswitch.core.startAt
 import app.alarmswitch.core.starts
 import app.alarmswitch.core.underWay
+import app.alarmswitch.core.wouldAsk
 import app.alarmswitch.ui.OneLine
 import app.alarmswitch.ui.Times
 import app.alarmswitch.ui.Type
@@ -88,20 +93,43 @@ internal sealed interface After {
     data class Longer(val alarm: Occurrence) : After
     data class Moved(val to: Instant) : After
     data object Again : After
-    data object Finished : After
-    data object Kept : After
+
+    /** Somebody said "I'm up". Until then it is quiet, and then it asks, unless that is the [last] one. */
+    class Quiet(val until: Instant, val last: Boolean) : After
+
+    /** It has asked, and the answer came from somewhere else. That has to be meant, so here is the question again. */
+    class Asked(val alarm: Occurrence, val where: Where) : After
+
+    /** Somebody touched the switch shortly before the first alarm, and is asked whether that is what they want. */
+    class Early(val where: Where) : After
+    data class Kept(val count: Int) : After
+    data class Finished(val title: String) : After
+    data object Nothing : After
 }
 
-/** Somebody said "I'm up", and is asked whether to switch off the rest. Each time is a new question. */
-internal class Asked(val where: Where) : After
+/** "I'm up", said [where]. Stops the alarm that is ringing, if any, and says what comes next. */
+internal fun Alarms.imUp(where: Where): After {
+    val alarm = RingService.ringing.value
+    // It can have come a little early.
+    val now = maxOf(Time.now(), alarm?.at ?: Instant.MIN)
+    val zone = ZoneId.systemDefault()
+    val book = book.value
+    RingService.stop(where)
+    val until = book.asksAt(now) ?: book.wouldAsk(now, zone)
+    return when {
+        until == null -> if (book.soon(now, zone) != null) After.Early(where) else After.Nothing
+        alarm != null && book.asks(alarm) -> After.Asked(alarm, where)
+        else -> After.Quiet(until, last = until == book.underWay(now, zone)?.last?.at).also { later { up(where, now) } }
+    }
+}
 
-/** [asked] is a question that was brought here from outside. */
+/** [said] is what somebody did outside this screen, and what comes of it. */
 @Composable
-internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
+internal fun RingScreen(said: After? = null, onClose: () -> Unit) {
     val alarms = Alarms.of(LocalContext.current)
     val book by alarms.book.collectAsStateWithLifecycle()
     val ringing by RingService.ringing.collectAsStateWithLifecycle()
-    var after by remember(asked) { mutableStateOf<After?>(asked) }
+    var after by remember(said) { mutableStateOf(said) }
     val words = LocalContext.current.wording()
     val zone = ZoneId.systemDefault()
 
@@ -113,41 +141,50 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
         stop(After.Again)
         alarms.later { change(Where.ALARM_SCREEN) { now, _ -> ringAgain(alarm, AGAIN_MINUTES, now) } }
     }
+    val up = { after = alarms.imUp(Where.ALARM_SCREEN) }
+    val end = { where: Where, title: String ->
+        after = After.Finished(title)
+        RingService.stop(where)
+        alarms.later { end(where) }
+    }
 
+    val now = rememberNow()
     val alarm = ringing
     LaunchedEffect(alarm?.at) {
         // What was on the screen before belongs to an earlier alarm.
         if (alarm != null) after = null
     }
     if (alarm != null) {
-        Ringing(
-            alarm = alarm,
-            rest = book.restAfter(alarm, zone),
-            words = words,
-            onStop = { stop(After.Stopped(alarm)) },
-            onUp = { stop(Asked(Where.ALARM_SCREEN)) },
-            onAgain = { again(alarm) },
-        )
+        val rest = book.restAfter(alarm, zone)
+        val onStop = { stop(After.Stopped(alarm)) }
+        if (rest != null && book.asks(alarm)) {
+            AreYouUp(now, rest, words, onYes = { end(Where.ALARM_SCREEN, "The rest are off") }, onNo = onStop)
+        } else {
+            Ringing(alarm, rest, book.wouldAsk(maxOf(now, alarm.at), zone), now, words, onStop, onUp = up, onAgain = { again(alarm) })
+        }
         return
     }
 
     val shown = after
     LaunchedEffect(shown) {
         when (shown) {
-            is Asked, is After.Longer -> delay(30_000)
+            is After.Asked, is After.Early, is After.Longer -> delay(30_000)
             is After.Stopped -> delay(12_000)
+            is After.Quiet -> delay(8_000)
             // Stopped from the notification or the widget: nothing more to say here.
             null -> Unit
             else -> delay(5_000)
         }
         onClose()
     }
-    val now = rememberNow()
+    // Includes the alarms of a morning that has not begun.
+    val all = remember(book, now, shown) { book.guarded(Time.now(), zone) }
     val rest = remember(book, now, shown) { book.underWay(Time.now(), zone) }
+    val next = next(book.ringing(now, zone).firstOrNull()?.at, now, words)
     when (shown) {
         is After.Stopped -> Stopped(
             rest = rest, words = words, onLonger = { after = After.Longer(shown.alarm) },
-            onUp = { after = Asked(Where.ALARM_SCREEN) }, onAgain = { again(shown.alarm) }, onClose = onClose,
+            onUp = up, onAgain = { again(shown.alarm) }, onClose = onClose,
         )
         is After.Longer -> SleepUntil(
             times = remember(book, now) { book.starts(now, zone, 6) }, words = words,
@@ -158,31 +195,31 @@ internal fun RingScreen(asked: Asked? = null, onClose: () -> Unit) {
             onCancel = { after = After.Stopped(shown.alarm) },
         )
         is After.Moved -> Farewell("Rings again at ${words.clock(shown.to)}", "Until then it stays quiet.", onClose)
-        is Asked -> if (rest == null) {
-            Farewell("Nothing is left this morning", next(book.ringing(now, zone).firstOrNull()?.at, now, words), onClose)
-        } else {
-            Question(
-                rest, words,
-                onYes = {
-                    after = After.Finished
-                    alarms.later { finish(shown.where) }
-                },
-                onNo = { after = After.Kept },
-            )
-        }
-        After.Kept -> Farewell("They stay on", rest?.let { "Next one at ${words.clock(it.first.at)}." }.orEmpty(), onClose)
-        After.Finished -> Farewell("The rest are off", next(book.ringing(now, zone).firstOrNull()?.at, now, words), onClose)
+        is After.Quiet -> Farewell("Quiet until ${words.clock(shown.until)}", words.afterUp(shown.last), onClose)
+        is After.Asked -> if (rest == null) Farewell(NOTHING, next, onClose) else AreYouUp(
+            now, rest, words, onYes = { end(shown.where, "The rest are off") }, onNo = { after = After.Stopped(shown.alarm) },
+        )
+        is After.Early -> if (all == null) Farewell(NOTHING, next, onClose) else SwitchOff(
+            all, words, onYes = { end(shown.where, if (all.count == 1) "It's off" else "They're off") }, onNo = { after = After.Kept(all.count) },
+        )
+        is After.Kept -> Farewell(if (shown.count == 1) "It stays on" else "They stay on", next, onClose)
+        is After.Finished -> Farewell(shown.title, next, onClose)
+        After.Nothing -> Farewell(NOTHING, next, onClose)
         After.Again -> Farewell("Rings again in $AGAIN_MINUTES minutes", "", onClose)
         null -> Box(Modifier.fillMaxSize().background(shades.night))
     }
 }
 
+private const val NOTHING = "Nothing is left this morning"
+
 private fun next(at: Instant?, now: Instant, words: Wording) =
     if (at == null) "Nothing else is set." else "Next alarm: ${words.dayInSentence(at, now)} at ${words.clock(at)}."
 
 @Composable
-private fun Ringing(alarm: Occurrence, rest: Stretch?, words: Wording, onStop: () -> Unit, onUp: () -> Unit, onAgain: () -> Unit) {
-    val now = rememberNow()
+private fun Ringing(
+    alarm: Occurrence, rest: Stretch?, asksAt: Instant?, now: Instant, words: Wording,
+    onStop: () -> Unit, onUp: () -> Unit, onAgain: () -> Unit,
+) {
     val title = listOf(alarm.set.name.trim(), "${words.clock(alarm.at)} alarm").filter { it.isNotEmpty() }.joinToString(", ")
     val note = when {
         rest == null -> "Nothing else is set after this one."
@@ -200,7 +237,7 @@ private fun Ringing(alarm: Occurrence, rest: Stretch?, words: Wording, onStop: (
             if (rest == null) {
                 QuietButton("Ring again in $AGAIN_MINUTES minutes", onClick = onAgain)
             } else {
-                QuietButton("I'm up", note = "Asks about ${words.others(rest)}", onClick = onUp)
+                QuietButton("I'm up", note = asksAt?.let { "Rings once more at ${words.clock(it)}" }.orEmpty(), onClick = onUp)
             }
         },
     )
@@ -348,7 +385,8 @@ private fun Stopped(rest: Stretch?, words: Wording, onLonger: () -> Unit, onUp: 
             if (rest != null) QuietButton("Sleep longer", onClick = onLonger)
             Spacer(Modifier.height(STOP_HEIGHT))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuietButton("Close", Modifier.weight(1f), onClick = onClose)
+                // Not "Close". Somebody might take that for closing the alarms.
+                QuietButton("OK", Modifier.weight(1f), onClick = onClose)
                 if (rest == null) {
                     QuietButton("Ring again", Modifier.weight(1f), "In $AGAIN_MINUTES minutes", onAgain)
                 } else {
@@ -378,22 +416,39 @@ private fun SleepUntil(times: List<Instant>, words: Wording, onPick: (Instant) -
 }
 
 /**
- * The only thing outside the app's own pages that can switch off a morning under way. "Keep them on"
- * is where Stop was and nothing is where "I'm up" was, so touching either again changes nothing.
+ * Rings ten minutes after "I'm up". Outside the app's own pages, only a yes here can end a morning that has begun.
  */
 @Composable
-private fun Question(rest: Stretch, words: Wording, onYes: () -> Unit, onNo: () -> Unit) {
-    val one = rest.count == 1
+private fun AreYouUp(now: Instant, rest: Stretch, words: Wording, onYes: () -> Unit, onNo: () -> Unit) = Question(
+    rest.count == 1, yes = "Yes, I'm up", no = "Not yet", onYes, onNo,
+) {
+    Text("Are you up?", color = shades.moon, style = LARGE)
+    BigTime(words.digits(now), largest = 112)
+    Text(words.more(rest), color = shades.moon, style = Type.heading)
+}
+
+/** Somebody touched the switch at a time at which people are asleep. */
+@Composable
+private fun SwitchOff(all: Stretch, words: Wording, onYes: () -> Unit, onNo: () -> Unit) = Question(
+    all.count == 1, yes = "Yes", no = if (all.count == 1) "Keep it on" else "Keep them on", onYes, onNo,
+) {
+    Text("Switch off ${words.all(all)}?", color = shades.moon, style = LARGE)
+    Spacer(Modifier.height(12.dp))
+    Text(words.times(all), color = shades.moonSoft, style = Type.heading)
+}
+
+/**
+ * [no] is where Stop is on the other pages, and nothing is where "I'm up" is, so a thumb that comes down
+ * on either place again switches nothing off.
+ */
+@Composable
+private fun Question(one: Boolean, yes: String, no: String, onYes: () -> Unit, onNo: () -> Unit, words: @Composable ColumnScope.() -> Unit) {
     WordsAndButtons(
-        words = {
-            Text("Switch off ${words.others(rest)}?", color = shades.moon, style = LARGE)
-            Spacer(Modifier.height(12.dp))
-            Text(words.times(rest), color = shades.moonSoft, style = Type.heading)
-        },
+        words = words,
         buttons = {
-            HoldButton("Yes, I'm up", if (one) "Hold to switch it off" else "Hold to switch them off", onYes)
+            HoldButton(yes, if (one) "Hold to switch it off" else "Hold to switch them off", onYes)
             Spacer(Modifier.height(GAP))
-            BigButton(if (one) "Keep it on" else "Keep them on", onNo)
+            BigButton(no, onNo)
             Box(Modifier.fillMaxWidth().height(UP_HEIGHT), Alignment.Center) {
                 OneLine(if (one) "Without an answer it stays on." else "Without an answer they stay on.", shades.moonSoft, Type.strong)
             }

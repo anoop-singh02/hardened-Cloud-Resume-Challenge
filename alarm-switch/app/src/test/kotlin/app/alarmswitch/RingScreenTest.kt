@@ -1,5 +1,8 @@
 package app.alarmswitch
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,7 +16,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import app.alarmswitch.core.Where
+import app.alarmswitch.ring.After
 import app.alarmswitch.ring.RingScreen
+import app.alarmswitch.ring.RingService
+import app.alarmswitch.ring.imUp
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
 import kotlin.test.assertEquals
@@ -72,28 +79,48 @@ class RingScreenTest {
         }
     }
 
+    private fun nextRing() {
+        sunday.nextRing()
+        // The screen looks at the clock once a minute.
+        compose.mainClock.advanceTimeBy(60_000)
+    }
+
     private fun aMorning() {
         RuntimeEnvironment.setFontScale(2f)
         // The longest name there can be.
         sunday.with(MORNING.copy(name = "The early shift at the hospital downtown"))
-        compose.setContent { SwitchTheme(Shades(sunday.alarms.palette())) { RingScreen(onClose = {}) } }
+        var said by mutableStateOf<After?>(null)
+        compose.setContent { SwitchTheme(Shades(sunday.alarms.palette())) { RingScreen(said, onClose = {}) } }
 
-        sunday.nextRing()
-        look("Next one at 6:05 AM, 24 left.")
-        val stop = placeOf("Stop")
-        val up = placeOf("I'm up")
-        button("I'm up").performClick()
+        sunday.at(june(8, 5))
+        said = sunday.alarms.imUp(Where.WIDGET)
+        look("Switch off all 25?")
         look("Without an answer they stay on.")
-        assertSamePlace(stop, placeOf("Keep them on"))
-        assertFalse(placeOf("Yes, I'm up").overlaps(stop), "Yes is not where Stop was")
-        assertFalse(placeOf("Yes, I'm up").overlaps(up), "Yes is not where I'm up was")
+        val keep = placeOf("Keep them on")
+        val yes = placeOf("Yes")
         button("Keep them on").performClick()
         look("They stay on")
 
-        sunday.nextRing()
-        button("Stop").performClick()
-        look("23 left until 8:00 AM.")
-        assertFalse(placeOf("Close").overlaps(stop), "Close is not where Stop was")
+        nextRing()
+        look("Next one at 6:05 AM, 24 left.")
+        look("Rings once more at 6:10 AM")
+        val stop = placeOf("Stop")
+        val up = placeOf("I'm up")
+        assertSamePlace(stop, keep)
+        button("I'm up").performClick()
+        look("Quiet until 6:10 AM")
+        compose.waitUntil { sunday.rings().first() == june(8, 6, 10) }
+
+        nextRing()
+        look("22 more are set until 8:00 AM.")
+        look("Without an answer they stay on.")
+        assertSamePlace(stop, placeOf("Not yet"))
+        assertSamePlace(yes, placeOf("Yes, I'm up"))
+        assertFalse(yes.overlaps(stop), "Yes is not where Stop was")
+        assertFalse(yes.overlaps(up), "Yes is not where I'm up was")
+        button("Not yet").performClick()
+        look("22 left until 8:00 AM.")
+        assertFalse(placeOf("OK").overlaps(stop), "OK is not where Stop was")
         assertFalse(placeOf("I'm up").overlaps(stop), "I'm up is not where Stop was")
         val longer = placeOf("Sleep longer")
         assertFalse(longer.overlaps(stop), "Sleep longer is not where Stop was")
@@ -104,16 +131,15 @@ class RingScreenTest {
             for (place in listOf(stop, up, longer)) assertFalse(placeOf(time).overlaps(place), "$time is where a finger was before")
         }
         button("Cancel").performClick()
-        look("23 left until 8:00 AM.")
+        look("22 left until 8:00 AM.")
         assertSamePlace(longer, placeOf("Sleep longer"))
 
-        repeat(22) { sunday.nextRing() }
+        repeat(21) { nextRing() }
         look("One more at 8:00 AM.")
         button("I'm up").performClick()
-        look("Without an answer it stays on.")
-        assertSamePlace(stop, placeOf("Keep it on"))
+        look("Then it rings one last time.")
 
-        sunday.nextRing()
+        nextRing()
         look("Nothing else is set after this one.")
         button("Stop").performClick()
         look("That was the last one")
@@ -121,18 +147,38 @@ class RingScreenTest {
         look("Rings again in 5 minutes")
         compose.waitUntil { sunday.rings().first() == june(8, 8, 5) }
 
-        repeat(2) { sunday.nextRing() }
+        repeat(2) { nextRing() }
         button("I'm up").performClick()
+        compose.waitUntil { sunday.rings().first() == june(9, 6, 10) }
+        nextRing()
         button("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(10, 6) }
         look("The rest are off")
 
-        sunday.nextRing()
+        nextRing()
         button("Stop").performClick()
         button("Sleep longer").performClick()
         button("7:00 AM").performClick()
         look("Rings again at 7:00 AM")
         compose.waitUntil { sunday.rings().first() == june(10, 7) }
+
+        repeat(10) { nextRing() }
+        button("I'm up").performClick()
+        compose.waitUntil { sunday.rings().first() == june(10, 7, 55) }
+        nextRing()
+        look("One more is set, at 8:00 AM.")
+        look("Without an answer it stays on.")
+        assertSamePlace(stop, placeOf("Not yet"))
+
+        sunday.with(MORNING.copy(end = MORNING.start))
+        sunday.at(june(11, 5))
+        RingService.stop(null)
+        sunday.settle()
+        said = sunday.alarms.imUp(Where.WIDGET)
+        look("Switch off the 6:00 AM alarm?")
+        button("Yes").performSemanticsAction(SemanticsActions.OnClick)
+        look("It's off")
+        compose.waitUntil { sunday.rings().first() == june(12, 6) }
     }
 
     @Test

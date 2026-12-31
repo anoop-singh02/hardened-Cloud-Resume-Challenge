@@ -45,7 +45,7 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette, p
     private val strong = WHITE.faded(if (bright) 1f else 0.72f)
     private val soft = WHITE.faded(if (bright) 0.78f else 0.56f)
 
-    override val shown get() = listOf(face, ringing)
+    override val shown get() = listOf(face.copy(soon = false), ringing)
 
     @RequiresApi(BAKLAVA)
     override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =

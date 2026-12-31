@@ -123,12 +123,12 @@ class Night(private val start: Instant) : ExternalResource() {
     fun rings(): List<Instant> = clock.scheduledAlarms.filter { it.alarmClockInfo != null }
         .map { Instant.ofEpochMilli(it.triggerAtMs) }.sorted()
 
-    /** Lets the next alarm Android holds go off, at its own time, and says when that was. */
+    /** Lets the next alarm Android holds go off, at its own time or a few seconds [early], and says when it was meant to. */
     @Suppress("DEPRECATION")
-    fun nextRing(): Instant {
+    fun nextRing(early: Long = 0): Instant {
         val alarm = clock.scheduledAlarms.filter { it.alarmClockInfo != null }.minBy { it.triggerAtMs }
         val time = Instant.ofEpochMilli(alarm.triggerAtMs)
-        at(time)
+        at(time.minusSeconds(early))
         app.getSystemService(AlarmManager::class.java).cancel(alarm.operation!!)
         alarm.operation!!.deliver()
         return time

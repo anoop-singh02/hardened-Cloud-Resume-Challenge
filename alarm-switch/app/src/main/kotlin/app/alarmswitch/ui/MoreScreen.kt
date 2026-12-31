@@ -61,9 +61,9 @@ import app.alarmswitch.core.DayState
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Why
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.asksFirst
 import app.alarmswitch.core.face
 import app.alarmswitch.core.isOn
-import app.alarmswitch.core.isUnderWay
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.lastMorning
 import app.alarmswitch.core.pauseUntil
@@ -100,6 +100,7 @@ internal fun MoreScreen(
     val record by alarms.diary.events.collectAsStateWithLifecycle()
     val morning = remember(record, today) { record.lastMorning(words, zone) }
     val silence = rememberCaution(alarms, book, now, words)
+    val switchOff = rememberSwitchOff(alarms, book, now, words)
     val opened = rememberSaveable { mutableStateOf("") }
     var choosingDate by rememberSaveable { mutableStateOf(false) }
 
@@ -108,7 +109,8 @@ internal fun MoreScreen(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             NextHint(alarms, onWidgets)
             Week(week, today, words) { day ->
-                silence(book.isUnderWay(day.date, now, zone)) { change { at, z -> toggleDay(day.date, at, z) } }
+                val toggle: Alarms.() -> Unit = { change { at, z -> toggleDay(day.date, at, z) } }
+                if (book.asksFirst(day.date, now, zone)) switchOff(toggle) else alarms.later(toggle)
             }
             Row(Modifier.padding(top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Your alarms", Modifier.weight(1f), color = shades.moon, style = Type.heading)
@@ -118,7 +120,10 @@ internal fun MoreScreen(
                 book.sets.forEach { set ->
                     SetCard(
                         set, set.isOn(now, zone), words, now,
-                        onSwitch = { on -> silence(face.begun && !on) { change { at, z -> setEnabled(set.id, on, at, z) } } },
+                        onSwitch = { on ->
+                            val switch: Alarms.() -> Unit = { change { at, z -> setEnabled(set.id, on, at, z) } }
+                            if (on) alarms.later(switch) else silence(switch)
+                        },
                         onClick = { onEdit(set.id) },
                     )
                 }
@@ -127,7 +132,7 @@ internal fun MoreScreen(
                 Fold("Switch off for longer", if (face.why == Why.PAUSED) face.back else "", opened) {
                     FlowRow(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                         PillButton("Until a date", { choosingDate = true })
-                        PillButton("Until I switch on", { silence(face.begun) { change { at, _ -> keepOff(at) } } })
+                        PillButton("Until I switch on", { silence { change { at, _ -> keepOff(at) } } })
                     }
                 }
                 if (morning != null) Way("What happened", "${words.day(morning.date, today)}: ${morning.text}", onRecord)

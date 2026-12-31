@@ -71,8 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [day, touches, later, widgets, update, morning, sleep,
-               black-with-2-test, black-with-2-any, black-without-2-test, black-without-2-any, black-with-1-test, black-without-1-test]
+        part: [day, touches, later, widgets, update, morning, sleep]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -122,32 +121,7 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
-        if: ${{ !startsWith(matrix.part, 'black') }}
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
-      # Only for now, to find out why the home screen stayed black once.
-      - name: Start the home screen again and again
-        if: ${{ startsWith(matrix.part, 'black') }}
-        run: |
-          IFS=- read -r _ widget presses pause <<< "${{ matrix.part }}"
-          python3 black-home.py "$widget" "$presses" "$pause" "$RUNNER_TEMP/this"
-      # Only for looking at it from where this is written. It goes again before this is merged.
-      - name: Show the pictures
-        if: always()
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pictures"
-          "$RUNNER_TEMP/pictures/bin/pip" install -q pillow
-          "$RUNNER_TEMP/pictures/bin/python" - <<'END'
-          import base64, io, pathlib
-          from PIL import Image
-          for path in sorted(pathlib.Path("phone-test").glob("*.png")):
-              picture = Image.open(path).convert("RGB")
-              picture.thumbnail((600, 1300))
-              file = io.BytesIO()
-              picture.save(file, "WEBP", quality=82)
-              text = base64.b64encode(file.getvalue()).decode()
-              for at in range(0, len(text), 8000):
-                  print("PICTURE", path.stem, text[at:at + 8000])
-          END
       - uses: actions/upload-artifact@v4
         if: always()
         with:

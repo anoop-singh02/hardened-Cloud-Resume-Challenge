@@ -40,6 +40,7 @@ import app.alarmswitch.core.save
 import app.alarmswitch.core.startAt
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.ring.RingScreen
+import app.alarmswitch.ring.imUp
 import app.alarmswitch.ui.EditScreen
 import app.alarmswitch.ui.Hint
 import app.alarmswitch.ui.HomeScreen
@@ -186,15 +187,38 @@ class PicturesTest {
     fun `the page behind More, later that day`() {
         underWay()
         sunday.alarms.memory.settled = Hint.entries.mapTo(HashSet()) { it.key }
-        sunday.alarms.finish(Where.APP)
+        sunday.alarms.end(Where.APP)
         sunday.settle()
         more("more") { compose.onNodeWithText("Switch off for longer").performClick() }
+    }
+
+    private fun touchTheSwitch() = compose.onNodeWithContentDescription("Alarms for today").performClick()
+
+    @Test
+    fun `home, asking whether somebody is up`() {
+        underWay()
+        home("home-asks") { touchTheSwitch() }
+    }
+
+    @Test
+    fun `home, while it is quiet`() {
+        underWay()
+        sunday.alarms.up(Where.APP)
+        home("home-quiet")
     }
 
     @Test
     fun `home, asking before it switches off the rest of a morning`() {
         underWay()
-        home("home-asks") { compose.onNodeWithContentDescription("Alarms for today").performClick() }
+        sunday.alarms.up(Where.APP)
+        home("home-asks-again") { touchTheSwitch() }
+    }
+
+    @Test
+    fun `home, asking before it switches off a morning that begins soon`() {
+        sunday.with(MORNING, swim)
+        sunday.at(june(8, 5, 40))
+        home("home-asks-early") { touchTheSwitch() }
     }
 
     @Test
@@ -209,9 +233,12 @@ class PicturesTest {
     @Test
     fun `what happened`() {
         underWay()
-        repeat(3) { sunday.nextRing() }
-        sunday.at(june(8, 6, 15, 12))
-        sunday.alarms.finish(Where.ALARM_SCREEN)
+        repeat(2) { sunday.nextRing() }
+        sunday.at(june(8, 6, 10, 12))
+        sunday.alarms.up(Where.ALARM_SCREEN)
+        sunday.nextRing()
+        sunday.at(june(8, 6, 20, 9))
+        sunday.alarms.end(Where.ALARM_SCREEN)
         sunday.settle()
         sunday.at(june(8, 21))
         sunday.alarms.switch(false, Where.WIDGET)
@@ -336,22 +363,46 @@ class PicturesTest {
     private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 
     @Test
-    fun `asking about the rest`() = ring("ring-question", 3) { sayImUp() }
+    fun `after saying I'm up`() = ring("ring-quiet", 3) { sayImUp() }
+
+    /** What asks whether that was true. */
+    private fun ringToAsk(name: String, alarms: Int = 1, act: () -> Unit = {}) {
+        sunday.with(MORNING)
+        repeat(alarms) { sunday.nextRing() }
+        sunday.alarms.up(Where.ALARM_SCREEN)
+        sunday.nextRing()
+        screen(name, act) { RingScreen(onClose = {}) }
+    }
+
+    @Test
+    fun `the alarm that asks`() = ringToAsk("ring-question")
 
     @Test
     @Config(qualifiers = "w918dp-h411dp-land-420dpi")
-    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3) { sayImUp() }
+    fun `the alarm that asks, on its side`() = ringToAsk("ring-question-wide")
 
     @Test
-    fun `asking about the last one`() = ring("ring-question-last", 24) { sayImUp() }
+    fun `the alarm that asks about the last one`() = ringToAsk("ring-question-last", alarms = 22)
 
     @Test
-    fun `after switching off the rest`() = ring("ring-finished", 3) {
-        sayImUp()
-        compose.mainClock.advanceTimeBy(500)
+    fun `after switching off the rest`() = ringToAsk("ring-finished") {
         compose.onNodeWithText("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(9, 6) }
     }
+
+    private fun touchEarly(name: String) {
+        sunday.with(MORNING)
+        sunday.at(june(8, 5, 40))
+        val asks = sunday.alarms.imUp(Where.WIDGET)
+        screen(name) { RingScreen(asks, onClose = {}) }
+    }
+
+    @Test
+    fun `after a touch on the widget shortly before the first alarm`() = touchEarly("ring-early")
+
+    @Test
+    @Config(qualifiers = "w918dp-h411dp-land-420dpi")
+    fun `after a touch on the widget shortly before the first alarm, on its side`() = touchEarly("ring-early-wide")
 
     @Test
     fun `what Android draws before the app runs has the app's colour`() {

@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 internal class WeekDrawing(context: Context, scene: Scene, palette: Palette) : WidgetDrawing(context, scene, palette) {
     val week = scene.week
 
-    override val shown get() = week
+    override val shown get() = week.map { it.copy(asks = false) }
 
     @RequiresApi(BAKLAVA)
     override fun film(before: WidgetDrawing, size: SizeF, since: Instant): RemoteViews =

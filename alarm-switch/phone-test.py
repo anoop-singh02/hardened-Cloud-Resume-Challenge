@@ -12,7 +12,8 @@ PART says what to try. Each can have an emulator of its own, which saves time.
     day      Sets the alarms, flips the switch on the home screen, restarts the locked phone, lets
              the six o'clock alarm ring over the lock screen, sleeps through the next one, lets the
              app update itself and wakes up to the new version the morning after.
-    touches  Does what half-asleep fingers do after Stop, and makes sure that the rest still rings.
+    touches  Does what half-asleep fingers do before the first alarm, after Stop and after "I'm up", and
+             makes sure that the rest still rings.
     later    Gets up at six, switches off the rest, and goes back to bed: has that morning go on later,
              in the app and on the alarm screen, while every other day stays as it is. Then a newer
              version comes out, and a tap installs it.
@@ -22,7 +23,7 @@ PART says what to try. Each can have an emulator of its own, which saves time.
              itself. Then starts with it again, and installs the new one with a tap.
     sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
              else the clock is moved, and a phone that sleeps may behave in another way. Then it
-             makes the app crash while an alarm rings.
+             makes the app crash while an alarm rings, swipes it away, and has the phone stop it.
     real     All 25 alarms again, but without touching the clock. It takes two hours, so it is not
              part of what every change goes through.
 
@@ -654,13 +655,29 @@ def wake_up_to_the_new_version(monday):
     travel(1, 5, 59, 40)
     until("Tuesday's first alarm", lambda: "RingActivity" in on_top() and sounding(), 60)
     say("the morning after, the new version rings")
-    tap("I'm up")
-    until_silence()
-    shot("10-question")
-    first_ring(monday + DAY + 300, "\"I'm up\" only asks, over the lock screen")
+    say_im_up("10-quiet")
+    first_ring(monday + DAY + 600, "\"I'm up\" over the lock screen only makes it quiet for ten minutes")
+    wait_for_the_question(1, 6, 10)
+    shot("11-question")
     tap("Yes, I'm up", hold=1500)
-    first_ring(monday + 2 * DAY, "a long yes ends that morning, and Wednesday is next")
-    shot("11-up")
+    until_silence()
+    first_ring(monday + 2 * DAY, "then an alarm asks. A long yes ends that morning, and Wednesday is next")
+    shot("12-up")
+
+
+def say_im_up(name):
+    """On the alarm screen. Gives the place of that button."""
+    place = tap("I'm up")
+    shot(name)
+    until_silence()
+    return place
+
+
+def wait_for_the_question(weekday, hour, minute):
+    """Ten minutes after "I'm up", an alarm asks whether that is true."""
+    shell("input keyevent KEYCODE_SLEEP")
+    travel(weekday, hour, minute - 1, 50)
+    until("the alarm that asks", lambda: sounding() and "RingActivity" in on_top() and find("Are you up\\?"), 60)
 
 
 # What half-asleep fingers do
@@ -694,50 +711,81 @@ def touch_the_alarm_screen(monday):
     wake_up(0, 6, 5)
     stop = middle(find("Stop"))
     up = tap("I'm up")
-    until("the question", lambda: find("Switch off the other 23\\?"))
+    touch(up, hold=1300)
+    touch(stop)
+    until_silence()
+    first_ring(monday + 900, "\"I'm up\" makes it quiet until 6:15, however often the same two places are touched")
+
+    wait_for_the_question(0, 6, 15)
+    spare_the_eyes()
     shot("2-question")
     touch(up, hold=1300)
-    until("the question again", lambda: find("Switch off the other 23\\?"))
-    touch(stop)
-    until("the answer", lambda: find("They stay on"))
-    first_ring(monday + 600, "touching the same two places again answers \"I'm up\" with no")
-
-    wake_up(0, 6, 10)
-    tap("I'm up")
-    until("the question", lambda: find("Switch off the other 22\\?"))
-    until("it to go away", lambda: "RingActivity" not in on_top(), 45)
-    first_ring(monday + 900, "without an answer they stay on")
-
-    wake_up(0, 6, 15)
-    tap("I'm up")
     tap("Yes, I'm up")
     time.sleep(2)
-    first_ring(monday + 1200, "a short yes is not enough")
+    make_sure("it still rings", sounding() and find("Are you up\\?") is not None)
+    touch(stop)
+    until_silence()
+    first_ring(monday + 1200, "then it asks. A short yes is not enough, and where Stop was is \"Not yet\"")
+
+    wake_up(0, 6, 20)
+    say_im_up("3-quiet")
+    first_ring(monday + 1800, "\"I'm up\" again, and it is quiet until 6:30")
+    wait_for_the_question(0, 6, 30)
+    shell("input keyevent KEYCODE_SLEEP")
+    travel(0, 6, 34, 50)
+    until_it_rings("6:35 AM alarm", 60)
+    say("whoever sleeps through the question is woken by the next alarm")
+    say_im_up("4-quiet-again")
+    wait_for_the_question(0, 6, 45)
     tap("Yes, I'm up", hold=1500)
-    first_ring(monday + DAY, "a long one switches off the rest of Monday, and Tuesday is next")
-    shot("3-answered")
+    until_silence()
+    first_ring(monday + DAY, "a long yes switches off the rest of Monday, and Tuesday is next")
+    shot("5-answered")
 
 
 def touch_the_widget(tuesday):
+    travel(1, 5, 30)
+    go_home()
+    tap("Alarms for today")
+    until("the question", lambda: find("Switch off all 25\\?"))
+    shot("6-early")
+    tap("Keep them on")
+    first_ring(tuesday, "half an hour before the first alarm, the switch on the widget only asks")
+    go_home()
+    tap("Alarms for today")
+    tap("Yes", hold=1500)
+    first_ring(tuesday + DAY, "a long yes switches Tuesday off")
+    until("the alarm screen to go away", lambda: "RingActivity" not in on_top(), 30)
+    go_home()
+    tap("Alarms for today")
+    first_ring(tuesday, "and a tap switches it back on")
+
     # On a phone in use, the alarm is a notification that lies over the top of the home screen, and
     # over the widget. Whoever goes home from the alarm screen has only the widget there.
     choose_volume()
     wake_up(1, 6, 0)
     go_home()
     pill = middle(until("Stop on the widget", lambda: on_the_widget("pill")))
-    shot("4-widget-ringing")
+    shot("7-widget-ringing")
     touch(pill)
     touch(pill)
     until_silence()
     first_ring(tuesday + 300, "tapping Stop on the widget twice leaves 6:05 on")
     time.sleep(3)
-    shot("5-widget-tapped-twice")
+    shot("8-widget-tapped-twice")
 
     go_home()
     make_sure("it says I'm up from then on", words(until("the button", lambda: on_the_widget("pill"))) == "I'm up")
     touch(middle(on_the_widget("pill")))
-    tap("Keep them on")
-    first_ring(tuesday + 300, "\"I'm up\" on the widget only asks")
+    first_ring(tuesday + 600, "\"I'm up\" on the widget makes it quiet until 6:10")
+    go_home()
+    until("the widget to say so", lambda: find("6:10 to 8:00 AM"))
+    shot("9-widget-quiet")
+    wake_up(1, 6, 10)
+    go_home()
+    touch(middle(until("Stop on the widget", lambda: on_the_widget("pill"))))
+    until_silence()
+    first_ring(tuesday + 900, "it rings then, and Stop on the widget leaves 6:15 on")
 
 
 def swipe_across_the_switch(first):
@@ -776,7 +824,7 @@ def restart_the_home_screen(first):
 def touch_the_tile(wednesday):
     wake_up(2, 6, 0, asleep=False)
     open_quick_settings()
-    shot("6-tile-ringing")
+    shot("10-tile-ringing")
     tile = middle(find("Alarms"))
     touch(tile)
     touch(tile)
@@ -784,10 +832,8 @@ def touch_the_tile(wednesday):
     time.sleep(3)
     first_ring(wednesday + 300, "tapping the tile twice leaves 6:05 on")
     tap_the_tile()
-    until("the question", lambda: find("Switch off the other 24\\?"))
-    shot("7-tile-question")
-    first_ring(wednesday + 300, "a tap on it later only asks")
-    tap("Keep them on")
+    first_ring(wednesday + 600, "a tap on it later makes it quiet until 6:10")
+    shot("11-tile-quiet")
 
 
 def recorded():
@@ -816,16 +862,16 @@ def the_record_is_complete():
 
 def read_the_record(*expected):
     main_screen()
-    shot("8-main-screen")
+    shot("12-main-screen")
     behind_more()
     for _ in range(4):
         shell("input swipe 200 1800 200 400 300")
     until("the way to the record", lambda: find("What happened"))
-    shot("9-more")
+    shot("13-more")
     seen = [words(node) for node in nodes()]
     tap("What happened")
     until("the whole record", lambda: find("Share"))
-    shot("10-record")
+    shot("14-record")
     seen += [words(node) for node in nodes()]
     for line in expected:
         make_sure(f"the record says: {line}", any(re.fullmatch(line, text) for text in seen))
@@ -868,7 +914,8 @@ def watch(name, place, area):
     for again in range(10):
         if again:
             touch(place)
-            time.sleep(4)
+            # A tap at the moment in which the still picture takes the place of the film is lost.
+            time.sleep(8)
         if plays(name, place, area):
             return say(f"{name}: it moves, comes to rest after less than two seconds, and nothing jumps")
     make_sure(f"{name}: it moves", False)
@@ -974,11 +1021,11 @@ def change_your_mind(monday):
             # This phone needs a moment to show the film, and until then a second tap only says the same again.
             time.sleep(wait)
             touch(spot)
-            time.sleep(4)
+            time.sleep(8)
             back = rings()[:1] == [monday]
             if not back:
                 touch(spot)
-                time.sleep(4)
+                time.sleep(8)
             return back
 
         make_sure(f"the {widget} comes back on", any(comes_back(wait) for wait in (0.3, 0.8, 1.3)))
@@ -1031,10 +1078,10 @@ def start_the_home_screen_again():
 
 def a_morning_with_them(monday):
     choose_volume()
-    # Each of them stops one alarm, and then only asks about the rest.
+    # Each of them stops one alarm, and then says that somebody is up. The one after that asks.
     stop_with = [widget for widget in WIDGETS if widget not in ("Alarm switch", "Alarm week")]
     for i, widget in enumerate(stop_with):
-        wake_up(0, 6, 5 * i)
+        wake_up(0, 6, 10 * i)
         go_home(widget)
         spot = spot_on(widget, says="(.* )?Stop")
         if i == 0:
@@ -1043,27 +1090,27 @@ def a_morning_with_them(monday):
         touch(spot)
         touch(spot)
         until_silence()
-        following = monday + 300 * (i + 1)
-        first_ring(following, f"tapping the {widget} twice while an alarm rings leaves the next one on")
+        first_ring(monday + 600 * i + 300, f"tapping the {widget} twice while an alarm rings leaves the next one on")
         time.sleep(3)
         go_home(widget)
         touch(spot_on(widget, says="(.* )?I'm up"))
-        tap("Keep them on")
-        first_ring(following, f"after that the {widget} only asks")
+        following = monday + 600 * (i + 1)
+        first_ring(following, f"\"I'm up\" on the {widget} makes it quiet for ten minutes")
     go_home("Alarm week")
-    look_at_them("under-way")
+    look_at_them("quiet")
     touch(middle(window("Today")))
-    tap("Keep them on")
-    first_ring(following, "and so does today in the week")
+    time.sleep(2)
+    first_ring(following, "a tap on today in the week does not make it any longer")
     go_home("Alarm week")
     touch(middle(window("Tuesday")))
     until("Tuesday to be off", lambda: monday + DAY not in rings())
     first_ring(following, "tomorrow can be switched meanwhile, and today does not suffer from it")
     touch(middle(window("Tuesday")))
     until("Tuesday to be on", lambda: monday + DAY in rings())
-    touch(spot_on("Alarm dial"))
+    wait_for_the_question(0, 6, 10 * len(stop_with))
     tap("Yes, I'm up", hold=1500)
-    first_ring(monday + DAY, "a long yes ends the morning")
+    until_silence()
+    first_ring(monday + DAY, "then an alarm asks, and a long yes ends the morning")
     travel(1, 0, 1)
     go_home("Alarm week")
     make_sure("today is Tuesday", words(window("Today")) == "Today, 25 alarms from 6:00 AM")
@@ -1186,10 +1233,20 @@ def install_it_now(apk, folder, allow_first):
 def back_to_bed(monday):
     """Somebody is up at six and has switched off the rest. Then they get tired again."""
     wake_up(0, 6, 0)
-    tap("I'm up")
-    tap("Yes, I'm up", hold=1500)
-    first_ring(monday + DAY, "whoever is up at six has the rest of Monday switched off")
+    tap("Stop")
     main_screen()
+    tap("Alarms for today")
+    until("the question", lambda: find("Are you up\\?"))
+    shot("1-question")
+    tap("Yes, I'm up")
+    first_ring(monday + 600, "the switch in the app also makes it quiet until 6:10 first")
+    until("the main screen to say so", lambda: find("At 6:10 it asks if you're really up\\."))
+    shot("1-quiet")
+    tap("Alarms for today")
+    until("the other question", lambda: find("Switch off the other 23\\?"))
+    tap("Yes, I'm up")
+    first_ring(monday + DAY, "whoever says so twice has the rest of Monday switched off")
+    until("the main screen to say so", lambda: find("Off\\. Back tomorrow at 6:00 AM"))
     shot("1-up")
     tap("Change time")
     until("the times to choose from", lambda: find("First alarm today"))
@@ -1259,7 +1316,8 @@ def the_record_has_all_of_it():
     lines = [text for _, text in recorded()]
     print(*(f"    {line}" for line in lines), sep="\n", flush=True)
     for line in (
-        "24 alarms switched off on the alarm screen: 6:05 to 8:00 AM.",
+        "\"I'm up\" in the app, quiet until 6:10 AM.",
+        "23 alarms switched off in the app: 6:10 to 8:00 AM.",
         "13 alarms switched on in the app: 7:00 to 8:00 AM.",
         "5 alarms switched off on the alarm screen: 7:05 to 7:25 AM.",
         "5 alarms switched off on the alarm screen: 7:35 to 7:55 AM.",
@@ -1457,6 +1515,55 @@ def crash(monday):
     shell("logcat -b crash -c")
 
 
+def close_the_app(monday):
+    """What people do to be rid of an app, on purpose or by mistake. It must not cost them a single alarm."""
+    def known():
+        return re.search(rf"\* Recent #\d+: Task\{{[^\n]*:{APP}\b", shell("dumpsys activity recents")) is not None
+
+    def swipe_it_away():
+        open_app()
+        until("the app in the phone's list of recent ones", known)
+        shell("input keyevent KEYCODE_APP_SWITCH")
+        time.sleep(3)
+        shot(f"recent-{minute}")
+
+        def gone():
+            if not known():
+                return True
+            shell("input swipe 540 1200 540 200 200; sleep 2")
+
+        until("it to be gone from there", gone)
+
+    def stop_it():
+        # What the button Stop does in the phone's list of active apps.
+        shell(f"am stop-app {APP}")
+        until("it to run no longer", lambda: not shell(f"pidof {APP}"))
+
+    def ring():
+        shell("input keyevent KEYCODE_SLEEP")
+        travel(0, 6, minute - 1, 50)
+        until_it_rings(f"6:{minute} AM alarm", 60)
+
+    minute = 20
+    for what, close, stopped in (
+        ("swiping the app away while an alarm rings", swipe_it_away, False),
+        ("swiping it away between two alarms", swipe_it_away, True),
+        ("Stop in the list of active apps while an alarm rings", stop_it, False),
+        ("the same between two alarms", stop_it, True),
+    ):
+        ring()
+        if stopped:
+            tap("Stop")
+            until_silence()
+        close()
+        minute += 5
+        first_ring(monday + 60 * minute, f"after {what}, 6:{minute} is still on")
+    ring()
+    tap("Stop")
+    until_silence()
+    first_ring(monday + 60 * minute + 300, "each of them rings all the same")
+
+
 def no_crashes():
     make_sure("the app never crashes", f"Process: {APP}" not in shell("logcat -d -b crash"))
     failures = [event for event in json.loads(shell(f"cat /data/user_de/0/{APP}/files/record.json")) if event["what"] == "FAILED"]
@@ -1600,6 +1707,7 @@ def sleep(monday, _):
     sleep_until_the_next_one(monday)
     no_crashes()
     crash(monday)
+    close_the_app(monday)
     read_the_record("Rang for .*, stopped on the alarm screen\\.", "The app crashed\\. .*shell-induced crash.*")
 
 
