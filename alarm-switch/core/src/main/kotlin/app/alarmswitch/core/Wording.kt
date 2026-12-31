@@ -139,7 +139,7 @@ class Wording(
         }
     }
 
-    private fun minuteOf(at: Instant): Int = at.atZone(zone).run { hour * 60 + minute }
+    internal fun minuteOf(at: Instant): Int = at.atZone(zone).run { hour * 60 + minute }
 
     companion object {
         val WEEKENDS: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
@@ -147,13 +147,13 @@ class Wording(
     }
 }
 
-/** One step of the staircase: one alarm, as tall as it is loud. */
+/** One alarm, for a picture of all of them: at which minute of the day it rings, and how loud. */
 @Serializable
-data class Step(val loudness: Int, val state: State) {
+data class Step(val minute: Int, val loudness: Int, val state: State) {
     enum class State { RINGS, OFF, PASSED }
 }
 
-/** The words and steps shown next to the switch, the same in the app and on the widget. */
+/** What is shown next to the switch, the same in the app and on the widget. */
 @Serializable
 data class Face(
     val why: Why,
@@ -237,6 +237,7 @@ fun Book.face(now: Instant, zone: ZoneId, words: Wording): Face {
         backShort = look.backOn?.takeUnless { look.on }?.let { "Back ${words.brief(it.at, now)}" }.orEmpty(),
         steps = look.stretch.alarms.distinctBy { it.at }.map {
             Step(
+                words.minuteOf(it.at),
                 it.slot.loudness,
                 when {
                     it.at <= now -> Step.State.PASSED

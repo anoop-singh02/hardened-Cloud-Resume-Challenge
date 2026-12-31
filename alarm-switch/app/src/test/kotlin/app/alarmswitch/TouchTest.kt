@@ -7,7 +7,6 @@ import android.util.SizeF
 import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Switch
 import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
@@ -209,7 +208,11 @@ class TouchTest {
     /** The widget one row high, as the home screen shows it. */
     private fun widget() = night.widget(SizeF(373f, 98f))
 
-    private fun View.switch(): Switch = findViewById(R.id.toggle)
+    private fun View.switch(): View = findViewById(R.id.flip)
+
+    private fun isOn() = widget().isOn
+
+    private val View.isOn get() = switch().stateDescription == "On"
 
     /** Moves a finger over the switch, from its middle by [x] and [y], in pixels. */
     private fun View.swipe(x: Int, y: Int) {
@@ -231,10 +234,10 @@ class TouchTest {
     @Test
     fun `a tap on the widget's switch flips it`() {
         night.with(MORNING)
-        assertTrue(widget().switch().isChecked)
+        assertTrue(isOn())
         widget().swipe(0, 0)
         assertEquals(june(9, 6), night.rings().first())
-        assertFalse(widget().switch().isChecked)
+        assertFalse(isOn())
         widget().swipe(0, 0)
         assertEquals(june(8, 6), night.rings().first())
     }
@@ -242,7 +245,7 @@ class TouchTest {
     @Test
     fun `two rows high, it can also keep them off`() {
         night.with(MORNING)
-        fun widget() = night.widget(SizeF(373f, 196f))
+        fun widget() = night.widget(SizeF(373f, 204f))
         fun View.keepOff(): View = findViewById(R.id.keep_off)
         assertFalse(widget().keepOff().isShown)
 
@@ -263,7 +266,7 @@ class TouchTest {
         for ((x, y) in listOf(-600 to 0, 600 to 0, 0 to -600, -200 to -600)) {
             val widget = widget()
             widget.swipe(x, y)
-            assertTrue(widget.switch().isChecked)
+            assertTrue(widget.isOn)
             assertEquals(june(8, 6), night.rings().first())
         }
     }
@@ -279,7 +282,7 @@ class TouchTest {
         val widget = widget()
         widget.restoreHierarchyState(seen)
         night.settle()
-        assertTrue(widget.switch().isChecked)
+        assertTrue(widget.isOn)
         assertEquals(june(8, 6), night.rings().first())
     }
 

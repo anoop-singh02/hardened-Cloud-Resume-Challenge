@@ -20,25 +20,30 @@ import androidx.core.view.descendants
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Colour
 import app.alarmswitch.core.Palette
-import app.alarmswitch.core.Wording
 import app.alarmswitch.core.Scene
-import app.alarmswitch.core.scene
+import app.alarmswitch.core.Wording
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.save
+import app.alarmswitch.core.scene
 import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.core.toggleDay
 import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.WidgetDrawing
+import app.alarmswitch.widget.picture
 import java.io.File
 import java.lang.reflect.Proxy
+import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -59,7 +64,7 @@ class MotionTest {
 
     private fun Book.at(now: Instant) = scene(now, NEW_YORK, words)
 
-    private val palette = Palette.of(Colour.MINT, emptyList())
+    private val palette = Palette.of(Colour.SUNRISE, emptyList())
 
     private val evening = june(7, 21, 10)
     private val book = Book().save(MORNING, evening, NEW_YORK)
@@ -70,9 +75,21 @@ class MotionTest {
     private val later = book.save(book.sets.single().copy(start = 7 * 60), evening, NEW_YORK).at(evening)
     private val empty = Book().at(evening)
 
+    @Before
+    fun stopTheClock() {
+        Time.clock = Clock.fixed(evening, NEW_YORK)
+        TimeZone.setDefault(TimeZone.getTimeZone(NEW_YORK))
+    }
+
+    @After
+    fun letItRun() {
+        Time.clock = Clock.systemUTC()
+    }
+
     private val strip = SizeF(376f, 96f)
     private val tall = SizeF(376f, 210f)
-    private val small = SizeF(170f, 170f)
+    private val square = SizeF(170f, 204f)
+    private val small = SizeF(170f, 150f)
     private val tiny = SizeF(80f, 90f)
     private val round = SizeF(172f, 172f)
 
@@ -124,7 +141,9 @@ class MotionTest {
      * A film has to begin with exactly what was there, and to end with what stays. In between it is
      * up to whoever looks at the pictures.
      */
-    private fun film(name: String, from: Scene, to: Scene, size: SizeF, columns: Int = 3, kind: Kind = Kind.SWITCH, palette: Palette = this.palette) {
+    private fun film(
+        name: String, from: Scene, to: Scene, size: SizeF, columns: Int = 3, kind: Kind = Kind.SWITCH, palette: Palette = this.palette, most: Float = 13f,
+    ) {
         val (before, after) = listOf(from, to).map { kind.drawing(context, it, palette) }
         val film = after.film(before, size, now)
         val pictures = play(film, size, listOf(0, 80, 160, 240, 320, 400, 500, 600, 750, 1000, 1700))
@@ -132,15 +151,18 @@ class MotionTest {
         assertTrue(difference(start, end) > 5, "Nothing changes")
         sheet(name, listOf(start) + pictures + end, columns)
         assertTrue(pictures.all { it.getPixel(0, 0) == 0 && it.getPixel(it.width - 1, it.height - 1) == 0 }, "It has corners")
-        assertAlike(start, pictures.first(), "It begins with something else")
-        assertAlike(end, pictures.last(), "It ends with something else")
+        assertAlike(start, pictures.first(), "It begins with something else", most)
+        assertAlike(end, pictures.last(), "It ends with something else", most)
         // Android takes at most half a megabyte for all widgets at once.
         val bytes = Parcel.obtain().also { film.writeToParcel(it, 0) }.dataSize()
         assertTrue(bytes < 75_000, "It has $bytes bytes")
     }
 
-    private fun assertAlike(a: Bitmap, b: Bitmap, message: String) =
-        difference(a, b).let { assertTrue(it < 13, "$message: $it") }
+    private fun assertAlike(a: Bitmap, b: Bitmap, message: String, most: Float = 13f) {
+        val different = difference(a, b)
+        if (different >= most) sheet("unlike", listOf(a, b), 2)
+        assertTrue(different < most, "$message: $different")
+    }
 
     @Test
     fun `the switch, wide`() {
@@ -160,7 +182,18 @@ class MotionTest {
     }
 
     @Test
+    fun `the switch, with a clock`() {
+        film("clock-on", off, on, tall, kind = Kind.CLOCK)
+        film("clock-off", on, off, tall, kind = Kind.CLOCK)
+        film("clock-kept", off, keptOff, tall, kind = Kind.CLOCK)
+        film("clock-first", empty, on, tall, kind = Kind.CLOCK)
+    }
+
+    @Test
     fun `the switch, small`() {
+        film("square-on", off, on, square, 6)
+        film("square-off", on, off, square, 6)
+        film("square-kept", off, keptOff, square, 6)
         film("small-on", off, on, small, 6)
         film("small-off", on, off, small, 6)
         film("tiny-on", off, on, tiny, 6)
@@ -168,13 +201,14 @@ class MotionTest {
     }
 
     @Test
-    fun `the sun`() {
-        film("sun-on", off, on, round, 6, Kind.SUN)
-        film("sun-off", on, off, round, 6, Kind.SUN)
-        film("sun-kept", off, keptOff, round, 6, Kind.SUN)
-        film("sun-first", empty, on, round, 6, Kind.SUN)
-        film("sun-later", on, later, round, 6, Kind.SUN)
-        film("sun-small", off, on, SizeF(80f, 80f), 6, Kind.SUN)
+    fun `the dial`() {
+        film("dial-on", off, on, round, 6, Kind.DIAL)
+        film("dial-off", on, off, round, 6, Kind.DIAL)
+        film("dial-kept", off, keptOff, round, 6, Kind.DIAL)
+        film("dial-first", empty, on, round, 6, Kind.DIAL)
+        film("dial-later", on, later, round, 6, Kind.DIAL)
+        // A hand that Android has turned is not as sharp as one in a film. Here, there is not much else.
+        film("dial-small", off, on, SizeF(80f, 80f), 6, Kind.DIAL, most = 18f)
     }
 
     @Test
@@ -191,7 +225,7 @@ class MotionTest {
 
     @Test
     fun `a long morning, every day`() {
-        val sky = Palette.of(Colour.SKY, emptyList())
+        val blue = Palette.of(Colour.BLUE_HOUR, emptyList())
         for ((name, set) in listOf(
             "long" to MORNING.copy(end = 9 * 60, leftOut = setOf(8 * 60), days = DayOfWeek.entries.toSet()),
             "minutes" to MORNING.copy(end = 9 * 60 - 10, every = 1),
@@ -200,20 +234,20 @@ class MotionTest {
             val on = book.at(evening)
             val off = book.switchOff(evening, NEW_YORK).at(evening)
             for ((what, from, to) in listOf(Triple("on", off, on), Triple("off", on, off))) {
-                film("strip-$name-$what", from, to, strip, palette = sky)
-                film("tall-$name-$what", from, to, tall, palette = sky)
-                film("sun-$name-$what", from, to, round, 6, Kind.SUN, sky)
-                film("week-$name-$what", from, to, strip, 2, Kind.WEEK, sky)
+                film("strip-$name-$what", from, to, strip, palette = blue)
+                film("tall-$name-$what", from, to, tall, palette = blue)
+                film("dial-$name-$what", from, to, round, 6, Kind.DIAL, blue)
+                film("week-$name-$what", from, to, strip, 2, Kind.WEEK, blue)
             }
         }
     }
 
     @Test
     fun `a film fits although the home screen was wrong about the size`() {
-        // At these sizes the lines of a text do not break in another place when there is a little less room.
+        // At these sizes a text neither breaks in another place nor shrinks when there is a little less room.
         val kinds = listOf(
-            Kind.SWITCH to strip, Kind.SWITCH to tall, Kind.SWITCH to SizeF(200f, 170f), Kind.SWITCH to tiny,
-            Kind.SUN to round, Kind.WEEK to strip, Kind.WEEK to tall,
+            Kind.SWITCH to strip, Kind.SWITCH to tall, Kind.SWITCH to square, Kind.SWITCH to SizeF(184f, 150f), Kind.SWITCH to tiny, Kind.CLOCK to tall,
+            Kind.DIAL to round, Kind.WEEK to strip, Kind.WEEK to tall,
         )
         // A plain Android 17 gives four percent less height than it has said.
         for ((kind, size) in kinds) for ((wider, higher) in listOf(0f to -9f, -7f to 0f, 0f to 60f)) {
@@ -248,7 +282,7 @@ class MotionTest {
     fun `a tap does the same on a film as on the picture it ends with`() {
         ShadowChoreographer.setPaused(true)
         val sunday = book.toggleDay(LocalDate.of(2026, 6, 14), evening, NEW_YORK).at(evening)
-        for (kind in Kind.entries) for (size in listOf(strip, tall, small, tiny)) for ((from, to) in listOf(on to off, off to on, on to keptOff, on to empty, on to sunday)) {
+        for (kind in Kind.entries) for (size in listOf(strip, tall, square, small, tiny)) for ((from, to) in listOf(on to off, off to on, on to keptOff, on to empty, on to sunday)) {
             val (before, after) = listOf(from, to).map { kind.drawing(context, it, palette) }
             var tapped: PendingIntent? = null
             val both = listOf(after.draw(size).views, after.film(before, size, now)).map { touchable(it, size) { tapped = it } }

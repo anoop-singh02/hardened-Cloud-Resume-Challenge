@@ -1,7 +1,6 @@
 package app.alarmswitch.widget
 
 import android.content.Context
-import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
@@ -16,11 +15,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
-import androidx.core.graphics.PathParser
 import androidx.core.view.children
 import androidx.core.view.descendants
 import kotlin.math.roundToInt
-import org.xmlpull.v1.XmlPullParser
 
 /**
  * A widget as the home screen shows it when nothing moves, laid out here to see where everything
@@ -107,13 +104,16 @@ internal class Still private constructor(private val sheet: Sheet, private val v
         val view = view<TextView>(id) ?: return emptyList()
         val layout = view.layout ?: return emptyList()
         val box = box(view)
+        // Half of the space between two letters belongs to each of them, but Android leaves it out where a line begins.
+        val space = view.letterSpacing * view.textSize / 2
         return (0 until minOf(layout.lineCount, view.maxLines)).flatMap { line ->
             val start = layout.getLineStart(line)
             val baseline = box.top + view.baseline + layout.getLineBaseline(line) - layout.getLineBaseline(0)
             each.findAll(layout.text.subSequence(start, layout.getLineEnd(line))).map { found ->
                 val text = found.value
                 val left = box.left + view.compoundPaddingLeft + layout.getPrimaryHorizontal(start + found.range.first)
-                val outline = Path().also { view.paint.getTextPath(text, 0, text.length, left, baseline, it) }
+                val from = if (found.range.first == 0) left - space else left
+                val outline = Path().also { view.paint.getTextPath(text, 0, text.length, from, baseline, it) }
                 Word(text, outline, left, left + view.paint.measureText(text), baseline, view.textSize)
             }
         }
@@ -154,37 +154,8 @@ internal class Still private constructor(private val sheet: Sheet, private val v
 
         private const val BEYOND = 2000
 
-        val WORD = Regex("""\S+""")
+        /** A comma or a full stop can come and go without the word it stands behind. */
+        val WORD = Regex("""[^\s.,]+|[.,]""")
         val LETTER = Regex("""\S""")
     }
-}
-
-/** An outline from one of the app's own drawings, and how much of its colour it has. */
-internal class Outline(val path: Path, val strength: Float)
-
-/** The outlines in a [drawing], made as large as [box] and put there. */
-internal fun Context.outlines(drawing: Int, box: RectF): List<Outline> {
-    val outlines = mutableListOf<Outline>()
-    val place = Matrix()
-    resources.getXml(drawing).use { xml ->
-        fun number(name: Int, otherwise: Float) =
-            resources.obtainAttributes(xml, intArrayOf(name)).use { it.getFloat(0, otherwise) }
-        while (xml.next() != XmlPullParser.END_DOCUMENT) {
-            if (xml.eventType != XmlPullParser.START_TAG) continue
-            when (xml.name) {
-                "vector" -> {
-                    val all = RectF(0f, 0f, number(android.R.attr.viewportWidth, 1f), number(android.R.attr.viewportHeight, 1f))
-                    place.setRectToRect(all, box, Matrix.ScaleToFit.FILL)
-                }
-                "group" -> place.preTranslate(0f, number(android.R.attr.translateY, 0f))
-                "path" -> {
-                    val data = resources.obtainAttributes(xml, intArrayOf(android.R.attr.pathData)).use { it.getString(0) }
-                    val path = PathParser.createPathFromPathData(data!!)
-                    path.transform(place)
-                    outlines += Outline(path, number(android.R.attr.fillAlpha, 1f))
-                }
-            }
-        }
-    }
-    return outlines
 }

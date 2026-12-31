@@ -1,11 +1,11 @@
-"""Draws the logo and the widget's switch as Android vector drawables.
+"""Draws the logo as Android vector drawables.
 
     pip install fonttools skia-pathops
     python tools/make_art.py
 
 The logo is an alarm clock sitting where a switch has its knob. Gaps between its parts are
-real holes, so it works in one flat colour for themed icons and the status bar. The words on
-the switch are outlines from the app's font, because widgets cannot load fonts.
+real holes, so it works in one flat colour for themed icons and the status bar. The icon with
+all its colours is drawn by the app's own code instead, see IconTest.
 """
 
 import math
@@ -13,9 +13,6 @@ import pathlib
 
 import pathops
 from fontTools.pens.basePen import BasePen
-from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTFont
-from fontTools.varLib import instancer
 
 RES = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/res"
 K = 0.5522847498
@@ -114,7 +111,6 @@ def svg(path, move=lambda x, y: (x, y)):
     return "".join(pen.d)
 
 
-# --- the logo -------------------------------------------------------------------------------
 CX, CY, R = 66, 57, 15.5
 BELL = R + 4.8
 bells = [arc(CX, CY, BELL, -53, -25), arc(CX, CY, BELL, 25, 53)]
@@ -139,9 +135,8 @@ def vector(size, viewport, body, note):
 """
 
 
-def path(d, fill="#FFFFFFFF", alpha=None):
-    a = f'\n        android:fillAlpha="{alpha}"' if alpha else ""
-    return f'    <path{a}\n        android:fillColor="{fill}"\n        android:pathData="{d}" />\n'
+def path(d):
+    return f'    <path\n        android:fillColor="#FFFFFFFF"\n        android:pathData="{d}" />\n'
 
 
 def write(name, text):
@@ -149,8 +144,6 @@ def write(name, text):
     (RES / name).write_text(text)
 
 
-write("drawable/ic_launcher_foreground.xml",
-      vector((108, 108), (108, 108), path(svg(logo, centred), "@color/logo_ink"), "the logo on its plate"))
 write("drawable/ic_launcher_monochrome.xml",
       vector((108, 108), (108, 108), path(svg(logo, centred)), "the logo in one colour, for themed icons"))
 
@@ -160,40 +153,4 @@ small = lambda x, y: (1 + (x - x0) * scale, 12 + (y - (y0 + y1) / 2) * scale)
 write("drawable/ic_logo.xml",
       vector((24, 24), (24, 24), path(svg(logo, small)), "the logo, for the status bar and the tile"))
 
-# --- the switch -----------------------------------------------------------------------------
-font = TTFont(RES / "font/google_sans_flex.ttf")
-
-
-def word(text, size, cx, cy):
-    f = instancer.instantiateVariableFont(
-        TTFont(RES / "font/google_sans_flex.ttf"), {"wght": 620, "wdth": 100, "ROND": 0, "opsz": 18})
-    glyphs, cmap, upm = f.getGlyphSet(), f.getBestCmap(), f["head"].unitsPerEm
-    k = size / upm
-    names = [cmap[ord(c)] for c in text]
-    width = sum(glyphs[n].width for n in names) * k
-    middle = f["OS/2"].sCapHeight * k / 2
-    out, x = pathops.Path(), cx - width / 2
-    for n in names:
-        glyphs[n].draw(TransformPen(out.getPen(glyphSet=glyphs), (k, 0, 0, -k, x, cy + middle)))
-        x += glyphs[n].width * k
-    out.simplify(fix_winding=True)
-    return out
-
-
-for name, w, h, size in (("", 92, 46, 15.5), ("_large", 108, 54, 17)):
-    room = w - h  # what the knob leaves free
-    nudge = h * 0.06  # the round end takes a little of it
-    on = cut(pill(0, 0, w, h), word("On", size, room / 2 + nudge, h / 2))
-    write(f"drawable/switch_track_on{name}.xml",
-          vector((w, h), (w, h), path(svg(on)), "the switch's track when on, with the word cut out"))
-    write(f"drawable/switch_track_off{name}.xml",
-          vector((w, h), (w, h), path(svg(pill(0, 0, w, h)), alpha=0.16)
-                 + path(svg(word("Off", size, h + room / 2 - nudge, h / 2))), "the switch's track when off"))
-    write(f"drawable/switch_track{name}.xml", f"""<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@drawable/switch_track_on{name}" android:state_checked="true" />
-    <item android:drawable="@drawable/switch_track_off{name}" />
-</selector>
-""")
-    write(f"drawable/switch_knob{name}.xml",
-          vector((h, h), (h, h), path(svg(ellipse(h / 2, h / 2, h / 2 - 5))), "the switch's knob"))
 print("done", [round(v, 2) for v in logo.bounds])

@@ -1,8 +1,4 @@
 <resources>
-    <!-- Palette.MINT, for what Android draws before the app runs. A test keeps the two the same. -->
-    <color name="night">#040B0D</color>
-    <color name="lit">#A2F0D9</color>
-    <color name="lit_step">#87E1C7</color>
-    <color name="ink">#07201A</color>
-    <color name="ink_soft">#20493E</color>
+    <!-- The night of Colour.SUNRISE, for what Android draws before the app runs. A test keeps the two the same. -->
+    <color name="night">#08080D</color>
 </resources>

@@ -18,6 +18,7 @@ import app.alarmswitch.core.lastMorning
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.ui.MainActivity
+import app.alarmswitch.widget.picture
 import java.io.File
 import java.time.DayOfWeek
 import java.time.Duration

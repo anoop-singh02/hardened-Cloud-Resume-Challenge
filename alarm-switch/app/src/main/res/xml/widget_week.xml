@@ -6,7 +6,7 @@
     android:minHeight="56dp"
     android:minResizeWidth="110dp"
     android:minResizeHeight="56dp"
-    android:previewImage="@drawable/week_preview"
+    android:previewImage="@drawable/preview_week"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="5"
     android:targetCellHeight="1"

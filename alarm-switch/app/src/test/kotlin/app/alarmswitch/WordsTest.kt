@@ -114,11 +114,14 @@ class WordsTest {
             val place = host.place(text.words(), text)
             generateSequence(text as View) { view -> (view.parent as? View)?.takeIf { view !== host } }.forEach { around ->
                 val room = host.place(around)
+                if (around is ViewGroup && around.clipToPadding) {
+                    room.set(room.left + around.paddingLeft, room.top + around.paddingTop, room.right - around.paddingRight, room.bottom - around.paddingBottom)
+                }
                 room.inset(-1.5f, -1.5f)
                 if (!room.contains(place)) add("'${text.text}' does not fit into ${around.name}")
             }
         }
-        val things = texts.map { it.name to if (it.background == null) host.place(it.words(), it) else host.place(it) } +
+        val things = texts.map { it.name to if (it.background == null) host.place(it.ink(), it) else host.place(it) } +
             host.shown<Switch>().map { it.name to host.place(it) }
         for ((i, a) in things.withIndex()) for (b in things.drop(i + 1)) {
             if (RectF(a.second).intersect(RectF(b.second).apply { inset(1.5f, 1.5f) })) add("${a.first} and ${b.first} lie on top of each other")
@@ -128,8 +131,6 @@ class WordsTest {
     private inline fun <reified T : View> ViewGroup.shown(): List<T> = descendants.filterIsInstance<T>().filter { it.isShownIn(this) }.toList()
 
     private val View.name get() = if (id == View.NO_ID) "what is around it" else resources.getResourceEntryName(id)
-
-    private fun View.isShownIn(host: View): Boolean = this === host || visibility == View.VISIBLE && (parent as View).isShownIn(host)
 
     /** What the letters of a text take up. */
     private fun TextView.words(): RectF {
@@ -141,6 +142,15 @@ class WordsTest {
         )
     }
 
+    /** What is black where a text is. Digits, for example, do not reach below the line. */
+    private fun TextView.ink(): RectF {
+        val above = baseline - layout.getLineBaseline(0)
+        return (0 until layout.lineCount).map { line ->
+            val ink = Rect().also { paint.getTextBounds(layout.text, layout.getLineStart(line), layout.getLineEnd(line), it) }
+            RectF(ink).apply { offset(totalPaddingLeft + layout.getLineLeft(line), above + layout.getLineBaseline(line).toFloat()) }
+        }.reduce { all, line -> all.apply { union(line) } }
+    }
+
     private fun ViewGroup.place(view: View) = place(RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), view)
 
     private fun ViewGroup.place(part: RectF, view: View): RectF {
@@ -149,12 +159,14 @@ class WordsTest {
     }
 
     private companion object {
-        val PALETTE = Palette.of(Colour.MINT, emptyList())
+        val PALETTE = Palette.of(Colour.SUNRISE, emptyList())
 
         /** From one cell to a whole page, and on both sides of where the widgets take another form. */
         val SIZES = mapOf(
-            Kind.SWITCH to grid(listOf(48, 109, 110, 160, 239, 240, 299, 300, 400), listOf(48, 54, 55, 79, 80, 139, 140, 149, 150, 191, 192)),
-            Kind.SUN to grid(listOf(48, 80, 119, 120, 172, 260), listOf(48, 80, 119, 125, 180, 390)),
+            Kind.SWITCH to grid(listOf(48, 109, 110, 160, 239, 240, 299, 300, 400), listOf(48, 54, 55, 79, 80, 139, 140, 149, 150, 185, 186, 199, 200)),
+            // All others that show a switch differ from it only in how large they usually are, except for the time of day.
+            Kind.CLOCK to grid(listOf(239, 240, 299, 300, 400), listOf(149, 150, 169, 170, 204, 300)),
+            Kind.DIAL to grid(listOf(48, 80, 119, 120, 172, 260), listOf(48, 80, 119, 125, 180, 390)),
             Kind.WEEK to grid(listOf(56, 110, 180, 294, 330, 400), listOf(48, 64, 65, 200)),
         )
 

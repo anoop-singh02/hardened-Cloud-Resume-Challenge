@@ -21,14 +21,16 @@ import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.graphics.applyCanvas
+import androidx.core.graphics.createBitmap
 import androidx.core.view.descendants
 import app.alarmswitch.core.Colour
 import app.alarmswitch.core.DayState
-import app.alarmswitch.core.Where
 import app.alarmswitch.core.week
 import app.alarmswitch.ring.RingActivity
 import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.Widgets
+import app.alarmswitch.widget.picture
 import app.alarmswitch.widget.rehearse
 import java.time.Duration
 import java.util.concurrent.TimeUnit
@@ -37,7 +39,6 @@ import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -105,6 +106,14 @@ class WidgetsTest {
 
         fun picture(): Bitmap = view.picture()
 
+        /** Has it drawn like any picture, but tiny. That takes much less time, and a film only goes on if it is drawn. */
+        fun glance() {
+            createBitmap(TINY, TINY).applyCanvas {
+                scale(TINY.toFloat() / view.width, TINY.toFloat() / view.height)
+                view.draw(this)
+            }
+        }
+
         /** A finger comes down here, and nothing else is known about the place: the widget may be a film. */
         fun tap(x: Float = 0.5f, y: Float = 0.5f) {
             val time = SystemClock.uptimeMillis()
@@ -138,6 +147,7 @@ class WidgetsTest {
     }
 
     private val FRAME = 16L
+    private val TINY = 16
 
     private fun pixels(dp: Float) = (dp * screen.resources.displayMetrics.density).roundToInt()
 
@@ -161,7 +171,7 @@ class WidgetsTest {
     fun `the picture that stays is the one the film ended with`() {
         for (widget in Kind.entries.map { place(it) }) {
             switch(false)
-            repeat(120) { pass(FRAME); widget.picture() }
+            repeat(120) { pass(FRAME); widget.glance() }
             val end = widget.picture()
             assertTrue(widget.moves)
             pass(3000)
@@ -191,7 +201,8 @@ class WidgetsTest {
                 return views.any { shadowOf(it).wasInvalidated() }
             }
             while (asks()) {
-                seen = widget.picture()
+                // Only the last one stays on the screen.
+                if (pictures < 80) widget.glance() else seen = widget.picture()
                 pictures++
             }
             // Between one and a half seconds and a little more.
@@ -204,7 +215,7 @@ class WidgetsTest {
 
     @Test
     fun `calls that change nothing do not cut a film off`() {
-        val widget = place(Kind.SUN)
+        val widget = place(Kind.DIAL)
         switch(false)
         val pictures = widget.pictures
         repeat(3) { night.alarms.sync() }
@@ -214,7 +225,7 @@ class WidgetsTest {
 
     @Test
     fun `a change of mind plays the next film`() {
-        val widget = place(Kind.SUN)
+        val widget = place(Kind.DIAL)
         switch(false)
         val pictures = widget.pictures
         switch(true)
@@ -226,7 +237,7 @@ class WidgetsTest {
 
     @Test
     fun `the end of one film does not cut off the next`() {
-        val widget = place(Kind.SUN)
+        val widget = place(Kind.DIAL)
         switch(false)
         pass(2000)
         switch(true)
@@ -253,7 +264,7 @@ class WidgetsTest {
 
     @Test
     fun `if the home screen is gone when a film ends, the app goes on`() {
-        place(Kind.SUN)
+        place(Kind.DIAL)
         switch(false)
         PhoneWidgets.broken = true
         pass(3000)
@@ -266,7 +277,7 @@ class WidgetsTest {
         fun pictures() = Kind.entries.map {
             manager.getWidgetPreview(ComponentName(night.app, it.provider), null, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
         }
-        assertEquals(listOf(null, null, null), pictures())
+        assertEquals(Kind.entries.map { null }, pictures())
         night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
         pictures().forEach { assertNotNull(it?.sent()?.apply(night.app, null)) }
     }
@@ -288,7 +299,7 @@ class WidgetsTest {
     fun `nothing is cut off in that list, however much room there is`() {
         night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
         for (width in 100..260 step 8) for (height in listOf(0.95f, 1.3f, 1.9f)) {
-            val view = listed(Kind.SUN, SizeF(width.toFloat(), width * height))
+            val view = listed(Kind.DIAL, SizeF(width.toFloat(), width * height))
             val sun = view.findViewById<View>(R.id.flip)
             val room = minOf(view.width, view.height)
             assertTrue(sun.width == sun.height && sun.width <= room + pixels(1f), "$width: $room, ${sun.width} x ${sun.height}")
@@ -313,12 +324,12 @@ class WidgetsTest {
 
     @Test
     fun `a widget that shows nothing new stands still`() {
-        val sun = place(Kind.SUN)
+        val dial = place(Kind.DIAL)
         val week = place(Kind.WEEK)
-        // Thursday is of no interest to the sun.
+        // Thursday is of no interest to the dial.
         week.tapDay(4)
         assertTrue(week.moves)
-        assertFalse(sun.moves)
+        assertFalse(dial.moves)
     }
 
     @Test
@@ -361,13 +372,13 @@ class WidgetsTest {
 
     @Test
     fun `a new colour or size is simply there`() {
-        val widget = place(Kind.SUN)
-        night.alarms.change { _, _ -> copy(settings = settings.copy(colour = Colour.AMBER)) }
+        val widget = place(Kind.DIAL)
+        night.alarms.change { _, _ -> copy(settings = settings.copy(colour = Colour.EMBER)) }
         assertFalse(widget.moves)
         val pictures = widget.pictures
         widget.tell(listOf(SizeF(250f, 250f)))
         widget.show(SizeF(250f, 250f))
-        Kind.SUN.provider.getDeclaredConstructor().newInstance()
+        Kind.DIAL.provider.getDeclaredConstructor().newInstance()
             .onAppWidgetOptionsChanged(night.app, AppWidgetManager.getInstance(night.app), widget.id, Bundle())
         assertTrue(widget.pictures > pictures)
         assertFalse(widget.moves)
@@ -390,8 +401,8 @@ class WidgetsTest {
         val all = Kind.entries.map { place(it) }
         val before = all.map { it.picture() }
         switch(false)
-        // A week always has seven windows.
-        assertEquals(listOf(Kind.WEEK), Kind.entries.filter { all[it.ordinal].moves })
+        // Only the dial has a mark for every alarm.
+        assertEquals(Kind.entries - Kind.DIAL, Kind.entries.filter { all[it.ordinal].moves })
         pass(3000)
         all.zip(before).forEach { (widget, picture) -> assertTrue(difference(picture, widget.picture()) > 20) }
         assertTrue(night.record().none { "failed" in it })
@@ -438,7 +449,7 @@ class WidgetsTest {
 
     @Test
     fun `on a phone where making a film ends the app, that happens once`() {
-        val widget = place(Kind.SUN)
+        val widget = place(Kind.DIAL)
         PhoneFilms.trouble = StackOverflowError()
         assertFailsWith<StackOverflowError> { night.event(Intent.ACTION_MY_PACKAGE_REPLACED) }
         assertTrue(night.rings().isNotEmpty())
@@ -451,7 +462,7 @@ class WidgetsTest {
 
     @Test
     fun `each version of the app and of Android finds out by itself whether films can be played`() {
-        val widget = place(Kind.SUN)
+        val widget = place(Kind.DIAL)
         night.event(Intent.ACTION_MY_PACKAGE_REPLACED)
         assertNull(night.alarms.memory.rehearsal!!.wrong)
         // From now on it could not be found out any more.
@@ -496,7 +507,7 @@ class WidgetsTest {
             widget.show(size)
             switch(on)
             assertTrue(widget.moves)
-            repeat(120) { pass(FRAME); widget.picture() }
+            repeat(120) { pass(FRAME); widget.glance() }
             val end = widget.picture()
             pass(3000)
             assertFalse(widget.moves)
@@ -512,11 +523,11 @@ class WidgetsTest {
     fun `with a bit less room than the home screen has said, it is still the right picture`() {
         // Two by two fields of an upright phone, and of one on its side.
         val (upright, wide) = SizeF(138f, 256f) to SizeF(260f, 120f)
-        val widget = place(Kind.SUN, upright, wide)
+        val widget = place(Kind.DIAL, upright, wide)
         for (size in listOf(upright, wide)) for (share in listOf(1f, 0.96f)) {
             val real = SizeF(size.width, size.height * share)
             widget.show(real)
-            val alone = place(Kind.SUN, size).also { it.show(real) }
+            val alone = place(Kind.DIAL, size).also { it.show(real) }
             assertEquals(0f, difference(alone.picture(), widget.picture()), "$real")
         }
     }
@@ -524,7 +535,7 @@ class WidgetsTest {
     @Test
     fun `with a bit less height, the sun is not cut off`() {
         for (size in listOf(SizeF(376f, 256f), SizeF(260f, 120f))) {
-            val sun = place(Kind.SUN, size).picture()
+            val sun = place(Kind.DIAL, size).picture()
             // These rows are gone if the home screen gives it four percent less height than it has said.
             for (y in 0 until (sun.height * 0.02f).toInt()) for (row in listOf(y, sun.height - 1 - y)) {
                 assertTrue((0 until sun.width).all { sun.getPixel(it, row) == sun.getPixel(0, 0) }, "$size, row $row")
@@ -540,7 +551,7 @@ class WidgetsTest {
             return memory
         }
         PhoneWidgets.shows = { _, views -> memory = ReflectionHelpers.callInstanceMethod(views, "estimateMemoryUsage") }
-        for (kind in listOf(Kind.SWITCH, Kind.SUN)) {
+        for (kind in listOf(Kind.SWITCH, Kind.DIAL)) {
             assertTrue(memory(kind, upright) > 0)
             assertEquals(memory(kind, upright) + memory(kind, wide), memory(kind, upright, wide))
         }
@@ -550,7 +561,7 @@ class WidgetsTest {
 
     @Test
     fun `a tap while it still moves counts`() {
-        for ((kind, x) in listOf(Kind.SWITCH to 0.86f, Kind.SUN to 0.5f, Kind.WEEK to 1.5f / 7)) {
+        for ((kind, x) in listOf(Kind.SWITCH to 0.86f, Kind.DIAL to 0.5f, Kind.WEEK to 1.5f / 7)) {
             val widget = place(kind)
             for (state in listOf(DayState.OFF, DayState.RINGS, DayState.OFF, DayState.RINGS)) {
                 widget.tap(x)

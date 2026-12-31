@@ -1,20 +1,12 @@
 <!-- One row high: the times on the left, the switch on the right. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_plate"
-    android:backgroundTint="@color/lit"
-    android:clipToOutline="true"
+    style="@style/WidgetPlate"
     android:theme="@style/Theme.AlarmSwitch.Widget">
 
     <ImageView
-        android:id="@+id/stairs"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:scaleType="fitXY"
-        android:src="@drawable/widget_preview_stairs" />
+        android:id="@+id/picture"
+        style="@style/WidgetPicture" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -32,45 +24,28 @@
 
             <TextView
                 android:id="@+id/headline"
-                style="@style/WidgetText.Headline"
+                style="@style/WidgetText.Strong"
                 android:layout_width="match_parent"
                 android:layout_height="31dp"
-                android:autoSizeMaxTextSize="24sp"
-                android:autoSizeMinTextSize="7dp"
-                android:autoSizeTextType="uniform"
-                android:gravity="center_vertical"
-                android:text="6:00 to 8:00 AM" />
+                android:autoSizeMaxTextSize="24sp" />
 
             <TextView
                 android:id="@+id/detail"
-                style="@style/WidgetText.Detail"
+                style="@style/WidgetText"
                 android:layout_width="match_parent"
                 android:layout_height="21dp"
-                android:autoSizeMaxTextSize="15sp"
-                android:autoSizeMinTextSize="6dp"
-                android:autoSizeTextType="uniform"
-                android:gravity="center_vertical"
-                android:text="Tomorrow, 25 alarms" />
+                android:autoSizeMaxTextSize="15sp" />
         </LinearLayout>
 
         <FrameLayout
             android:id="@+id/flip"
             android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:paddingStart="12dp"
-            android:paddingEnd="20dp">
+            android:layout_height="match_parent">
 
-            <Switch
+            <ImageView
                 android:id="@+id/toggle"
                 style="@style/WidgetSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:checked="true"
-                android:thumb="@drawable/switch_knob"
-                android:thumbTint="@color/lit"
-                android:track="@drawable/switch_track"
-                android:trackTint="@color/ink" />
+                android:layout_gravity="center_vertical" />
         </FrameLayout>
 
         <TextView
@@ -81,9 +56,6 @@
             android:layout_marginStart="12dp"
             android:layout_marginEnd="20dp"
             android:autoSizeMaxTextSize="15sp"
-            android:autoSizeMinTextSize="7dp"
-            android:autoSizeTextType="uniform"
-            android:text="Stop"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

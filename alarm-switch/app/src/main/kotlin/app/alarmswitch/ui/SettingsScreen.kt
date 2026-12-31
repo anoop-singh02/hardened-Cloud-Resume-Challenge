@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,10 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -50,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.alarmswitch.Alarms
 import app.alarmswitch.BuildConfig
 import app.alarmswitch.R
+import app.alarmswitch.Sky
 import app.alarmswitch.SwitchTile
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Colour
@@ -57,6 +61,7 @@ import app.alarmswitch.core.OffMeans
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Settings
 import app.alarmswitch.core.testAlarm
+import app.alarmswitch.sky
 import app.alarmswitch.update.Progress
 import app.alarmswitch.update.Updates
 import app.alarmswitch.wording
@@ -148,32 +153,51 @@ private fun Evening(settings: Settings, opened: MutableState<String>, change: (S
 @Composable
 private fun Colours(alarms: Alarms, picked: Colour, opened: MutableState<String>, onPick: (Colour) -> Unit) {
     val wallpaper by alarms.wallpaper.collectAsStateWithLifecycle()
-    Fold("Colour", if (picked == Colour.WALLPAPER) "From your wallpaper" else picked.label, opened) {
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 14.dp), Arrangement.SpaceBetween) {
-            Colour.entries.forEach { colour ->
-                val lit = remember(colour, wallpaper) { Color(Palette.of(colour, wallpaper).lit) }
-                val selected = colour == picked
-                Box(
-                    Modifier.weight(1f, fill = false).size(52.dp).clip(CircleShape)
-                        .border(2.5.dp, if (selected) lit else Color.Transparent, CircleShape)
-                        .selectable(selected, role = Role.RadioButton) { onPick(colour) }
-                        .semantics { contentDescription = colour.label }
-                        .padding(6.dp).background(lit, CircleShape),
-                    Alignment.Center,
-                ) {
-                    if (colour == Colour.WALLPAPER) Icon(painterResource(R.drawable.ic_wallpaper), null, Modifier.size(20.dp), tint = shades.ink)
+    Fold("Color", picked.label, opened) {
+        Column(Modifier.selectableGroup().padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp)) {
+            Colour.entries.chunked(4).forEach { row ->
+                Row {
+                    row.forEach { colour ->
+                        val palette = remember(colour, wallpaper) { Palette.of(colour, wallpaper) }
+                        Look(colour, palette, colour == picked, Modifier.weight(1f)) { onPick(colour) }
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
         Text(
-            "Used on the widget and in the app. It never changes your wallpaper.", Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp),
+            "Used on the widgets and in the app. It never changes your wallpaper.", Modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp),
             color = shades.moonSoft, style = Type.small,
         )
     }
 }
 
+/** One of the looks: a small sunrise, and what it is called. */
+@Composable
+private fun Look(colour: Colour, palette: Palette, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val lit = Color(palette.lit)
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp)).selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = colour.label }.padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1.05f).border(2.dp, if (selected) lit else Color.Transparent, RoundedCornerShape(20.dp)).padding(5.dp)
+                .clip(RoundedCornerShape(15.dp)).drawWithCache {
+                    val (w, h) = size.width to size.height
+                    val sky = Sky(w, h, density, x = w / 2, rim = 0.72f * h, planet = 1.5f * w, reach = 0.72f * w, sun = 0.13f * w)
+                    onDrawBehind { paper { sky(sky, palette, 1f) } }
+                },
+        )
+        OneLine(
+            if (colour == Colour.WALLPAPER) "Wallpaper" else colour.label, if (selected) shades.moon else shades.moonSoft, Type.small,
+            Modifier.padding(top = 4.dp).clearAndSetSemantics {},
+        )
+    }
+}
+
 private val Colour.label: String
-    get() = if (this == Colour.WALLPAPER) "Match my wallpaper" else name.lowercase().replaceFirstChar { it.uppercase() }
+    get() = if (this == Colour.WALLPAPER) "Match my wallpaper" else name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 /** Goes the whole way a real alarm goes, so hearing it means the real ones will be heard. */
 @Composable

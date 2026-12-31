@@ -153,7 +153,7 @@ data class Settings(
     /** Say so in the evening if tomorrow's alarms were switched off earlier and may be forgotten. */
     val eveningCheck: Boolean = true,
     val eveningCheckAt: Int = 21 * 60,
-    val colour: Colour = Colour.MINT,
+    val colour: Colour = Colour.SUNRISE,
 )
 
 /** Everything the app remembers. */

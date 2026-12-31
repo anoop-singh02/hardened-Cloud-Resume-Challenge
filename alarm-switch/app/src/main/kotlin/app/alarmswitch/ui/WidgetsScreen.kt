@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +54,8 @@ import app.alarmswitch.widget.Widgets
 import app.alarmswitch.wording
 import java.time.ZoneId
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Every kind of widget, as it would look on the home screen right now. */
 @Composable
@@ -67,6 +70,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
         (if (scene.face.on) book.switchOff(now, zone) else book.switchOn(now, zone)).scene(now, zone, words)
     }
     val moves = remember { Widgets.canMove(context) }
+    val turns = remember { Mutex() }
     LaunchedEffect(Unit) { alarms.later { Widgets.advertise(context) } }
 
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
@@ -82,7 +86,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
                         BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.Center) {
                             val size = SizeF(minOf(kind.usualSize.width, maxWidth.value), kind.usualSize.height)
                             Preview(
-                                kind, size, moves,
+                                kind, size, moves, turns,
                                 now = remember(scene, palette) { kind.drawing(context, scene, palette) },
                                 other = remember(other, palette) { kind.drawing(context, other, palette) },
                             )
@@ -111,9 +115,12 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
     }
 }
 
-/** The widget itself. Going to [other] and back shows how it moves. */
+/**
+ * The widget itself. Going to [other] and back shows how it moves. Each one does that once by itself as soon as
+ * it can be seen, so nobody has to guess, and they take [turns].
+ */
 @Composable
-private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing, other: WidgetDrawing) {
+private fun Preview(kind: Kind, size: SizeF, moves: Boolean, turns: Mutex, now: WidgetDrawing, other: WidgetDrawing) {
     var picture by remember(now, size) { mutableStateOf(now.draw(size).views) }
     // Leads to the picture, if there is one.
     var film by remember(now, size) { mutableStateOf<RemoteViews?>(null) }
@@ -122,11 +129,11 @@ private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing,
         if (SDK_INT >= BAKLAVA && moves) Widgets.attempt { film = to.film(from, size, Time.now()) }
         picture = to.draw(size).views
     }
-    // Each one moves once by itself, one after the other, so nobody has to guess that they do.
-    var turn by remember { mutableIntStateOf(0) }
-    LaunchedEffect(turn, now, other) {
-        if (now.scene.morning || turn == 0 && !moves) return@LaunchedEffect
-        if (turn == 0) delay(600L + 700L * kind.ordinal)
+    var seen by remember { mutableStateOf(false) }
+    var taps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(seen, taps, now, other) {
+        if (now.scene.morning || taps == 0 && !(moves && seen)) return@LaunchedEffect
+        if (taps == 0) turns.withLock { delay(900) }
         show(now, other)
         delay(2_400)
         show(other, now)
@@ -134,7 +141,7 @@ private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing,
         film = null
     }
     val name = stringResource(kind.title)
-    Box(Modifier.size(size.width.dp, size.height.dp)) {
+    Box(Modifier.size(size.width.dp, size.height.dp).onVisibilityChanged(minFractionVisible = 0.6f) { if (it) seen = true }) {
         AndroidView(
             factory = { FrameLayout(it).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS } },
             modifier = Modifier.fillMaxSize(),
@@ -147,7 +154,7 @@ private fun Preview(kind: Kind, size: SizeF, moves: Boolean, now: WidgetDrawing,
         Box(
             Modifier.matchParentSize()
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = if (moves) "Show how it moves" else "Show how it changes") {
-                    turn++
+                    taps++
                 }
                 .semantics { contentDescription = "What $name looks like" },
         )

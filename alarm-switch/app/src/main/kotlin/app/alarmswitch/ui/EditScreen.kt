@@ -10,7 +10,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -74,17 +76,20 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.alarmswitch.Ink
+import app.alarmswitch.Picture
 import app.alarmswitch.R
 import app.alarmswitch.Time
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.BookJson
 import app.alarmswitch.core.Loudness
+import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Slot
 import app.alarmswitch.core.Sounds
-import app.alarmswitch.core.Step
 import app.alarmswitch.core.Wording
 import app.alarmswitch.core.armed
+import app.alarmswitch.core.faded
 import app.alarmswitch.ring.PhoneSounds
 import app.alarmswitch.ring.Ringer
 import app.alarmswitch.wording
@@ -92,6 +97,7 @@ import java.time.DayOfWeek
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,7 +147,7 @@ internal fun EditScreen(
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         ) {
-            StairsEditor(set, slots, words) { minute ->
+            EachAlarm(slots, words) { minute ->
                 set = set.copy(leftOut = if (minute in set.leftOut) set.leftOut - minute else set.leftOut + minute)
             }
             Times(set, words) { set = it }
@@ -180,9 +186,9 @@ private fun Question(title: String, text: String, yes: String, onYes: () -> Unit
     )
 }
 
-/** The staircase, large enough to touch. Slide across it to look at one alarm, or to leave it out. */
+/** A bar for each alarm, as high as it is loud. Slide across them to look at one, or to leave it out. */
 @Composable
-private fun StairsEditor(set: AlarmSet, slots: List<Slot>, words: Wording, onLeaveOut: (Int) -> Unit) {
+private fun EachAlarm(slots: List<Slot>, words: Wording, onLeaveOut: (Int) -> Unit) {
     var picked by rememberSaveable { mutableIntStateOf(-1) }
     val slot = slots.getOrNull(picked)
     val latest by rememberUpdatedState(slots.size)
@@ -198,7 +204,7 @@ private fun StairsEditor(set: AlarmSet, slots: List<Slot>, words: Wording, onLea
     }
 
     Box(
-        Modifier.fillMaxWidth().height(232.dp).clip(RoundedCornerShape(32.dp)).background(shades.lit)
+        Modifier.fillMaxWidth().height(232.dp).clip(RoundedCornerShape(28.dp)).background(shades.card).border(1.dp, shades.edge, RoundedCornerShape(28.dp))
             .pointerInput(Unit) { detectTapGestures { pick(it.x, size.width) } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(onDragStart = { pick(it.x, size.width) }) { change, _ ->
@@ -215,21 +221,36 @@ private fun StairsEditor(set: AlarmSet, slots: List<Slot>, words: Wording, onLea
                 setProgress { picked = it.roundToInt().coerceIn(0, slots.size - 1); true }
             },
     ) {
-        Staircase(
-            slots.map { Step(it.loudness, if (it.rings) Step.State.RINGS else Step.State.OFF) },
-            shades.litStep, Modifier.matchParentSize(), reach = 0.62f, picked = picked, pickedColour = shades.ink,
-        )
+        val palette = shades.palette
+        Canvas(Modifier.matchParentSize()) { paper { bars(slots, picked, palette, size.width, size.height, density) } }
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, top = 20.dp, end = 16.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).clearAndSetSemantics {}) {
-                OneLine(headline, shades.ink, Type.title.copy(fontSize = 34.sp))
-                Text(detail, Modifier.padding(top = 2.dp), color = shades.inkSoft, style = Type.strong.copy(fontSize = 15.sp))
+                OneLine(headline, shades.moon, Type.title.copy(fontSize = 32.sp))
+                Text(detail, Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
             }
             if (slot != null && slots.size > 1) {
-                PillButton(if (slot.rings) "Leave out" else "Put back", { onLeaveOut(slot.minute) }, colour = shades.ink, ink = shades.lit)
+                PillButton(if (slot.rings) "Leave out" else "Put back", { onLeaveOut(slot.minute) })
             }
         }
     }
 }
+
+/** In the same colours as the marks on the dial. The first one is as far to the left as the headline. */
+private fun Picture.bars(slots: List<Slot>, picked: Int, palette: Palette, width: Float, height: Float, dp: Float) {
+    val each = width / slots.size
+    val thick = min(8 * dp, 0.6f * each)
+    val floor = height - 26 * dp
+    slots.forEachIndexed { i, slot ->
+        val x = (i + 0.5f) * each
+        // A mark for the one that is looked at, even if it is left out.
+        if (i == picked) box(x - thick / 2 - 3 * dp, 0.36f * height, x + thick / 2 + 3 * dp, height - 14 * dp, Ink.Plain(shadeOf(0.10f)), round = thick / 2 + 3 * dp)
+        val top = if (slot.rings) floor - 0.44f * height * slot.loudness / 100 else floor
+        val colour = if (i == picked) Palette.WHITE else palette.along(i / (slots.size - 1f).coerceAtLeast(1f))
+        stroke(x, floor, x, top, thick, Ink.Plain(if (slot.rings) colour else shadeOf(if (i == picked) 0.9f else 0.3f)))
+    }
+}
+
+private fun shadeOf(share: Float) = Palette.WHITE.faded(share)
 
 @Composable
 private fun Times(set: AlarmSet, words: Wording, onChange: (AlarmSet) -> Unit) {

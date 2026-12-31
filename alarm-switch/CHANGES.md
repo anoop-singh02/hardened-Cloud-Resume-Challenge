@@ -3,6 +3,13 @@
 The newest entry decides the version number, and its text is what the phone shows after updating.
 To release, add an entry on top and merge it to `main`. See the README.
 
+## 1.4
+
+A whole new look. The sun is up when your alarms are on, and it is night when they are off. There are
+six new colors: pick yours under More, Settings, Color. And there are six new widgets: the switch, a
+sunrise, a clock, a dial with a mark for every alarm, the week, and a small button. You find them
+under More, Widgets. The ones on your home screen change by themselves.
+
 ## 1.3
 
 You can sleep longer on a single morning now. Tap Change time and pick when the first alarm should

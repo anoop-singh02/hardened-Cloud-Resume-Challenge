@@ -16,10 +16,10 @@ PART says what to try. Each can have an emulator of its own, which saves time.
     later    Gets up at six, switches off the rest, and goes back to bed: has that morning go on later,
              in the app and on the alarm screen, while every other day stays as it is. Then a newer
              version comes out, and a tap installs it.
-    widgets  Puts all three widgets on the home screen, films them while they move, and sees to it that
-             they do what they say, before, during and after a morning.
-    update   Starts with an older version, whose widget is on the home screen, and lets it update itself.
-             Then starts with it again, and installs the new one with a tap.
+    widgets  Puts every kind of widget on the home screen, films them while they move, and sees to it
+             that they do what they say, before, during and after a morning.
+    update   Starts with an older version, whose widgets are on the home screen, and lets it update
+             itself. Then starts with it again, and installs the new one with a tap.
     sleep    Stops the first alarm and leaves the phone alone for five real minutes. Everywhere
              else the clock is moved, and a phone that sleeps may behave in another way. Then it
              makes the app crash while an alarm rings.
@@ -31,7 +31,6 @@ second from a higher version. For "update", THIS is the version that people have
 has to be running. Screenshots go to phone-test/.
 """
 
-import collections
 import contextlib
 import functools
 import http.server
@@ -52,8 +51,8 @@ APP = "app.alarmswitch"
 ID = f"{APP}:id/"
 TILE = f"{APP}/.SwitchTile"
 PIN = "1234"
-# What covers most of the widget while the alarms are on, and while they are off.
-LIT, DARK = "a2f0d9", "11252a"
+# The names of the widgets, as the home screen has them.
+WIDGETS = ["Alarm switch", "Alarm sunrise", "Alarm clock", "Alarm dial", "Alarm week", "Alarm button"]
 DAY = 24 * 60 * 60
 SHOTS = pathlib.Path("phone-test")
 # Of 7.
@@ -186,22 +185,31 @@ def go_to_sleep():
         make_sure("the display stays off", "mWakefulness=Awake" not in shell("dumpsys power"))
 
 
-def go_home():
-    """Opens the home screen at the page with the widget."""
+def go_home(widget="Alarm (switch|sun|sunrise|clock|dial|week|button)"):
+    """Opens the home screen at the page with this widget, or else at the first one that has any."""
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
     time.sleep(2)
 
     def look():
         # The home screen puts its name on it. While it moves, there is nothing else to know it by.
-        if find("Alarm (switch|sun|week)") is not None:
+        if find(widget) is not None:
             return True
         shell("input swipe 950 1500 150 1500 250")
 
-    until("the widget on the home screen", look, 40, 2)
+    until(f"the {widget} on the home screen", look, 40, 2)
 
 
-def on_the_widget(name):
-    return next((node for node in nodes() if node.get("resource-id") == ID + name), None)
+def turn_to(widget):
+    """The widget on the home screen, which may have to turn a page for it."""
+    if find(widget) is None:
+        go_home(widget)
+    return until(f"the {widget}", lambda: find(widget))
+
+
+def on_the_widget(name, widget="Alarm switch"):
+    """A part of the widget, by its name in the layout."""
+    whole = find(widget)
+    return None if whole is None else next((node for node in whole.iter("node") if node.get("resource-id") == ID + name), None)
 
 
 class Picture:
@@ -257,11 +265,12 @@ def veiled(dot, beneath):
     return 0 < veil < 0.85 and abs(dot[0] - (1 - veil) * beneath[0] - veil * 200) < 40
 
 
-def painted(node, colour):
-    """Whether most of [node] has this colour."""
-    seen = [dot.hex() for dot, _ in collections.Counter(picture_of(edges(node)).dots()).most_common(6)]
-    print("    its colours:", *seen, flush=True)
-    return max(abs(a - b) for a, b in zip(bytes.fromhex(seen[0]), bytes.fromhex(colour))) < 6
+def sunlight(widget):
+    """How many of its pixels in a thousand the sun shines on. It is up while the alarms are on, and only then."""
+    dots = picture_of(area_of(widget)).dots()
+    lit = 1000 * sum(red - blue > 60 for red, _, blue in dots) / len(dots)
+    print(f"    {widget}: the sun shines on {lit:.0f} of 1000 pixels", flush=True)
+    return lit
 
 
 def read_the_clock(page):
@@ -324,10 +333,11 @@ def follow_the_hint(action):
 def spare_the_eyes():
     """The alarm screen is dark, however loud the alarm has got, and leaves the brightness to the phone."""
     dots = picture_of((0, 0, *map(int, re.findall(r"\d+", shell("wm size"))[-2:]))).dots()
-    light = sum(max(dot) > 128 for dot in dots) / len(dots)
+    # To the eye, green is much brighter than red, and red than blue.
+    light = sum(0.21 * red + 0.72 * green + 0.07 * blue > 128 for red, green, blue in dots) / len(dots)
     window = shell("dumpsys window windows | grep -A 8 'Window{.*RingActivity'")
     print(f"    {light:.1%} of it is bright. Its own brightness:", re.findall(r"sbrt=\S+", window) or "none", flush=True)
-    make_sure("the alarm screen is dark, and as bright as the phone wants it", 0.01 < light < 0.15 and "mAttrs" in window and "sbrt" not in window)
+    make_sure("the alarm screen is dark, and as bright as the phone wants it", 0.01 < light < 0.1 and "mAttrs" in window and "sbrt" not in window)
 
 
 def on_top():
@@ -445,7 +455,7 @@ def add_from_the_page(kind):
     """The app's page of widgets has a button next to each name."""
     def button():
         seen = nodes()
-        name = next((middle(node) for node in seen if words(node) == kind), None)
+        name = next((middle(node) for node in seen if re.fullmatch(kind, words(node))), None)
         near = [middle(node) for node in seen if words(node) == "Add" and name and abs(middle(node)[1] - name[1]) < 150]
         # Further down it is covered by the phone's own buttons.
         near = [place for place in near if place[1] < 2150]
@@ -456,9 +466,14 @@ def add_from_the_page(kind):
     touch(until(f"a button to add the {kind}", button))
     until("the home screen's question", lambda: find("Add to home screen|Add automatically"))
     time.sleep(1)
-    shot(f"add-{kind.split()[1]}")
+    shot(f"add-{short(kind)}")
     tap("Add to home screen|Add automatically")
     until("the page again", lambda: find("Widgets"))
+
+
+def short(widget):
+    """Its name in the name of a file."""
+    return re.findall(r"\w+", widget)[1]
 
 
 def add_the_widget():
@@ -496,11 +511,11 @@ def click_the_tile():
 def flip_the_widget(monday):
     add_the_widget()
     shot("3-widget-on")
-    until("the widget to be lit", lambda: painted(find("Alarm switch"), LIT), 10)
+    until("the sun on the widget", lambda: sunlight("Alarm switch") > 100, 10)
     tap("Alarms for tomorrow")
     first_ring(monday + DAY, "the widget switched Monday off, and left Tuesday alone")
     until("the widget to say so", lambda: find("Off tomorrow"))
-    until("the widget to go dark", lambda: painted(find("Alarm switch"), DARK), 10)
+    until("the sun to go down", lambda: sunlight("Alarm switch") < 5, 10)
     shot("4-widget-off")
     tap("Alarms for tomorrow")
     first_ring(monday, "the widget switched Monday back on")
@@ -802,6 +817,10 @@ def read_the_record(*expected):
 
 def film(place, area):
     """Taps at [place] and films [area], until the widget there stands still again."""
+    # Some of them tell the time, and that must not change meanwhile.
+    second = now() % 60
+    if second > 45:
+        time.sleep(61 - second)
     # Each picture is named after the phone's time in seconds. A film lasts less than two of them, and
     # one more after that a still picture takes its place.
     shell(
@@ -860,48 +879,64 @@ def area_of(widget):
     return edges(until(f"the {widget}", lambda: find(widget)))
 
 
-# All of a widget that is one button says what a tap does.
-SUN = r"(.*)\. (Switch off|Switch on|Stop|I'm up)"
+# What switches the alarms on a widget, or stops one. It says what a tap does. On small ones, all of the widget is that.
+SWITCH = r"Alarms for .*|Stop|I'm up|.*\. (Switch off|Switch on|Stop|I'm up)"
+
+
+def switch_on(widget):
+    return next((node for node in turn_to(widget).iter("node") if re.fullmatch(SWITCH, words(node))), None)
+
+
+def spot_on(widget, says=".*"):
+    """Where to tap to switch the alarms with this widget, once it [says] so."""
+    return middle(until(f"'{says}' on the {widget}", lambda: (node := switch_on(widget)) is not None and re.fullmatch(says, words(node)) and node))
 
 
 def window(day):
+    """A day of the week, on the widget that shows them."""
     # The switch can say "Today, 24 left", and a tap on that opens the app.
-    return until(f"{day} in the week", lambda: find(f"{day}, (\\d+ alarms? from .*|no alarms|all alarms have gone off)"))
+    says = f"{day}, (\\d+ alarms? from .*|no alarms|all alarms have gone off)"
+    return until(f"{day} in the week", lambda: next((node for node in turn_to("Alarm week").iter("node") if re.fullmatch(says, words(node))), None))
 
 
 def look_at_them(name):
     """Keeps a picture of each widget."""
-    time.sleep(4)
-    pictures = {kind: picture_of(area_of(kind)) for kind in ("Alarm switch", "Alarm sun", "Alarm week")}
-    for kind, picture in pictures.items():
-        picture.save(f"{name}-{kind.split()[1]}")
+    pictures = {}
+    for widget in WIDGETS:
+        turn_to(widget)
+        # A film may be on, or the page may still be turning.
+        time.sleep(4)
+        pictures[widget] = picture_of(area_of(widget))
+        pictures[widget].save(f"{name}-{short(widget)}")
     return pictures
 
 
-def switch_on_the_widgets(monday):
-    sun, week, switch = area_of("Alarm sun"), area_of("Alarm week"), area_of("Alarm switch")
-    middle_of_sun = (sun[0] + sun[2]) // 2, (sun[1] + sun[3]) // 2
-    watch("the sun goes down", middle_of_sun, sun)
-    first_ring(monday + DAY, "a tap on the sun switches Monday off, and leaves Tuesday alone")
-    make_sure("it says what a tap does now", find(SUN) is not None and words(find(SUN)).endswith("Switch on"))
-    make_sure("so does the week", find("Off tomorrow") is not None)
-    watch("the sun comes up", middle_of_sun, sun)
-    first_ring(monday, "and back on")
+def switch_on_each(monday):
+    """What the alarms do is all the same to a widget. So each one has to switch them, and has to show it when another does."""
+    for widget in WIDGETS:
+        if widget == "Alarm week":
+            continue
+        place, area = spot_on(widget), area_of(widget)
+        lit = sunlight(widget)
+        watch(f"the {widget} goes off", place, area)
+        first_ring(monday + DAY, f"a tap on the {widget} switches Monday off, and leaves Tuesday alone")
+        make_sure("the sun is down", sunlight(widget) < lit - 20)
+        make_sure("it says what a tap does now", re.fullmatch("Alarms for .*|.*Switch on", words(switch_on(widget))))
+        watch(f"the {widget} goes on", place, area)
+        first_ring(monday, "and back on")
+        make_sure("the sun is up", abs(sunlight(widget) - lit) < 10)
 
-    knob = middle(until("the switch", lambda: on_the_widget("toggle")))
-    watch("the switch goes off", knob, switch)
-    first_ring(monday + DAY, "the switch does the same")
-    watch("the switch goes on", knob, switch)
-    first_ring(monday, "and back on")
 
-    watch("Tuesday goes off", middle(window("Tuesday")), week)
+def switch_on_days(monday):
+    area = edges(turn_to("Alarm week"))
+    watch("Tuesday goes off", middle(window("Tuesday")), area)
     tuesday = monday + DAY
     make_sure("only Tuesday is off", [at for at in rings() if at < tuesday + DAY] == [monday + 300 * i for i in range(25)] and tuesday + DAY in rings())
     say("a tap on Tuesday in the week switches off Tuesday and nothing else")
-    watch("Tuesday goes on", middle(window("Tuesday")), week)
+    watch("Tuesday goes on", middle(window("Tuesday")), area)
     make_sure("Tuesday is on again", tuesday in rings())
     make_sure("Saturday has no alarms", words(window("Saturday")) == "Saturday, no alarms")
-    watch("Saturday goes on", middle(window("Saturday")), week)
+    watch("Saturday goes on", middle(window("Saturday")), area)
     make_sure("Saturday has the usual ones", words(window("Saturday")) == "Saturday, 25 alarms from 6:00 AM")
     touch(middle(window("Saturday")))
     until("Saturday to be free again", lambda: words(window("Saturday")) == "Saturday, no alarms")
@@ -910,15 +945,12 @@ def switch_on_the_widgets(monday):
 
 def change_your_mind(monday):
     """Taps again while a widget still shows the film that the first tap has started."""
-    places = {
-        "the sun": lambda: find(SUN), "the switch": lambda: on_the_widget("toggle"), "Monday in the week": lambda: window("Monday"),
-    }
-    for what, place in places.items():
-        spot = middle(until(what, place))
+    for widget in WIDGETS:
+        spot = middle(window("Monday")) if widget == "Alarm week" else spot_on(widget)
 
         def comes_back(wait):
             touch(spot)
-            until(f"{what} to go off", lambda: rings()[:1] == [monday + DAY], pause=0.1)
+            until(f"the {widget} to go off", lambda: rings()[:1] == [monday + DAY], pause=0.1)
             # This phone needs a moment to show the film, and until then a second tap only says the same again.
             time.sleep(wait)
             touch(spot)
@@ -929,20 +961,37 @@ def change_your_mind(monday):
                 time.sleep(4)
             return back
 
-        make_sure(f"{what} comes back on", any(comes_back(wait) for wait in (0.3, 0.8, 1.3)))
-        first_ring(monday, f"{what} can be switched back while it still moves")
+        make_sure(f"the {widget} comes back on", any(comes_back(wait) for wait in (0.3, 0.8, 1.3)))
+        first_ring(monday, f"the {widget} can be switched back while it still moves")
 
 
 def touch_them_by_accident(monday):
-    for what, place in (("the sun", lambda: find(SUN)), ("a day of the week", lambda: window("Monday"))):
+    for widget in ("Alarm dial", "Alarm week", "Alarm button"):
         for how, x, y, milliseconds in (("a quick swipe", -600, 0, 150), ("a slow one", -300, 0, 800), ("one up", -100, -500, 150), ("holding it", 0, 0, 1500)):
-            go_home()
-            x_from, y_from = middle(until(what, place))
+            go_home(widget)
+            x_from, y_from = middle(window("Monday")) if widget == "Alarm week" else spot_on(widget)
             touch((x_from, y_from), hold=milliseconds, to=(max(5, x_from + x), max(5, y_from + y)))
             time.sleep(2)
             shell("input keyevent KEYCODE_BACK")
             time.sleep(1)
-            first_ring(monday, f"{how} on {what} switches nothing")
+            first_ring(monday, f"{how} on the {widget} switches nothing")
+
+
+def read_the_clocks():
+    """Two of the widgets tell the time. Android moves them, and nothing that the app does may stop that."""
+    def says(part, widget):
+        turn_to(widget)
+        node = on_the_widget(part, widget)
+        return "nothing" if node is None else words(node)
+
+    def right():
+        shown = says("time", "Alarm clock"), says("date", "Alarm clock"), says("hands", "Alarm dial")
+        at = time.gmtime(now())
+        print(f"    At {time.strftime('%H:%M:%S', at)} the clock and the dial say", *shown, sep=" | ", flush=True)
+        return shown == (f"{at.tm_hour % 12 or 12}:{at.tm_min:02}", time.strftime("%A, %B ", at) + str(at.tm_mday), time.strftime("%H:%M", at))
+
+    until("the clocks to be right", right, 60)
+    say("the clock and the dial tell the right time")
 
 
 def start_the_home_screen_again():
@@ -957,59 +1006,68 @@ def start_the_home_screen_again():
         # It measures its room anew, and gives each of them a few pixels more or less.
         now_seen = after[kind].stretched(picture.width, len(picture.rows))
         make_sure(f"{kind} looks as it did", difference(picture, now_seen) < 50)
-    say("after the home screen has started again, all three look as they did")
+    say("after the home screen has started again, all of them look as they did")
 
 
 def a_morning_with_them(monday):
     choose_volume()
-    wake_up(0, 6, 0)
-    go_home()
-    sun = until("Stop on the sun", lambda: (node := find(SUN)) is not None and words(node).endswith("Stop") and node)
-    shot("ringing")
-    look_at_them("ringing")
-    touch(middle(sun))
-    touch(middle(sun))
-    until_silence()
-    first_ring(monday + 300, "tapping the sun twice while an alarm rings leaves 6:05 on")
-    time.sleep(3)
-    go_home()
-    sun = until("I'm up on the sun", lambda: (node := find(SUN)) is not None and words(node).endswith("I'm up") and node)
+    # Each of them stops one alarm, and then only asks about the rest.
+    stop_with = [widget for widget in WIDGETS if widget not in ("Alarm switch", "Alarm week")]
+    for i, widget in enumerate(stop_with):
+        wake_up(0, 6, 5 * i)
+        go_home(widget)
+        spot = spot_on(widget, says="(.* )?Stop")
+        if i == 0:
+            look_at_them("ringing")
+            turn_to(widget)
+        touch(spot)
+        touch(spot)
+        until_silence()
+        following = monday + 300 * (i + 1)
+        first_ring(following, f"tapping the {widget} twice while an alarm rings leaves the next one on")
+        time.sleep(3)
+        go_home(widget)
+        touch(spot_on(widget, says="(.* )?I'm up"))
+        tap("Keep them on")
+        first_ring(following, f"after that the {widget} only asks")
+    go_home("Alarm week")
     look_at_them("under-way")
-    touch(middle(sun))
-    tap("Keep them on")
-    first_ring(monday + 300, "after that the sun only asks")
-    go_home()
     touch(middle(window("Today")))
     tap("Keep them on")
-    first_ring(monday + 300, "and so does today in the week")
-    go_home()
+    first_ring(following, "and so does today in the week")
+    go_home("Alarm week")
     touch(middle(window("Tuesday")))
     until("Tuesday to be off", lambda: monday + DAY not in rings())
-    first_ring(monday + 300, "tomorrow can be switched meanwhile, and today does not suffer from it")
+    first_ring(following, "tomorrow can be switched meanwhile, and today does not suffer from it")
     touch(middle(window("Tuesday")))
     until("Tuesday to be on", lambda: monday + DAY in rings())
-    touch(middle(until("the sun", lambda: find(SUN))))
+    touch(spot_on("Alarm dial"))
     tap("Yes, I'm up", hold=1500)
     first_ring(monday + DAY, "a long yes ends the morning")
     travel(1, 0, 1)
-    go_home()
+    go_home("Alarm week")
     make_sure("today is Tuesday", words(window("Today")) == "Today, 25 alarms from 6:00 AM")
     make_sure("the week ends with Monday", words(window("Monday")) == "Monday, 25 alarms from 6:00 AM")
-    look_at_them("a-day-later")
     say("after midnight the week begins with the new day")
+    read_the_clocks()
+    look_at_them("a-day-later")
 
 
 # The way from the last version to this one
 
 
 def come_from_the_last_version(folder, monday):
-    add_the_widget()
+    # What was the sun until 1.3 is the dial from then on.
+    old_ones = ["Alarm switch", "Alarm (sun|dial)", "Alarm week"]
+    open_page("Widgets")
+    for widget in old_ones:
+        add_from_the_page(widget)
     open_page("Settings")
     until("the settings", lambda: find("Back"))
-    go_home()
+    go_home("Alarm switch")
     time.sleep(4)
     shot("1-before")
-    place = area_of("Alarm switch")
+    places = {widget: area_of(widget) for widget in old_ones}
     with published(folder) as newer:
         make_sure("it is older", version() < newer["code"])
         look_for_updates()
@@ -1017,19 +1075,26 @@ def come_from_the_last_version(folder, monday):
     first_ring(monday, f"it updates itself to {newer['name']} while the phone shows the home screen, and Monday is still set")
     time.sleep(4)
     shot("2-after")
-    make_sure("the widget is where it was", area_of("Alarm switch") == place)
-    knob = middle(until("the switch", lambda: on_the_widget("toggle")))
-    touch(knob)
-    first_ring(monday + DAY, "the widget from before the update switches Monday off")
-    until("it to go dark", lambda: painted(find("Alarm switch"), DARK), 10)
-    watch("the old widget goes on", knob, place)
-    first_ring(monday, "and on, and it moves like a new one")
+    make_sure("the widgets are where they were", {widget: area_of(widget) for widget in old_ones} == places)
+    for widget in old_ones[:2]:
+        spot, lit = spot_on(widget), sunlight(widget)
+        touch(spot)
+        first_ring(monday + DAY, f"the {short(widget)} from before the update switches Monday off")
+        until("the sun to go down", lambda: sunlight(widget) < lit - 20, 10)
+        time.sleep(4)
+        watch(f"the old {short(widget)} goes on", spot, places[widget])
+        first_ring(monday, "and on, and it moves like a new one")
+    touch(middle(window("Monday")))
+    first_ring(monday + DAY, "so does the week from before the update")
+    touch(middle(window("Monday")))
+    first_ring(monday, "and Monday is on again")
     left = main_screen()
     shot("3-opened-again")
     say(f"the settings were open in the old version, and the new one opens {'with them, and Back leads to' if left else 'on'} its main page")
     go_home()
     offered = shell("dumpsys appwidget")
-    make_sure("Android knows the new widgets", all(f"{APP}/.widget.{name}" in offered or f"{APP}/{APP}.widget.{name}" in offered for name in ("SunWidget", "WeekWidget")))
+    every = [f"{name}Widget" for name in ("Switch", "Sunrise", "Clock", "Sun", "Week", "Button")]
+    make_sure("Android knows the new widgets", all(f"{APP}/.widget.{name}" in offered or f"{APP}/{APP}.widget.{name}" in offered for name in every))
     choose_volume()
     wake_up(0, 6, 0)
     tap("Stop")
@@ -1118,7 +1183,7 @@ def back_to_bed(monday):
     shot("3-from-seven")
     go_home()
     until("the widget to say so", lambda: find("7:00 to 8:00 AM"))
-    until("the widget to be lit", lambda: painted(find("Alarm switch"), LIT), 10)
+    until("the sun to come up on it", lambda: sunlight("Alarm switch") > 100, 10)
     shot("4-widget")
 
 
@@ -1417,14 +1482,27 @@ def later(apk, monday, newer):
     install_it_now(apk, newer, allow_first=False)
 
 
+def an_empty_place():
+    """Where there is nothing on this page of the home screen, if there is such a place."""
+    taken = [edges(node) for node in nodes() if words(node)]
+    taken = [(left - 40, top - 40, right + 40, bottom + 40) for left, top, right, bottom in taken if bottom - top < 1200]
+    places = [(x, y) for y in range(400, 1800, 50) for x in range(140, 1000, 80)]
+    return next(((x, y) for x, y in places if not any(left < x < right and top < y < bottom for left, top, right, bottom in taken)), None)
+
+
 def look_at_the_list():
     """The other way to get a widget is the phone's own list, which opens with a finger on an empty place."""
-    go_home()
-    touch((540, 1000), hold=1200)
+    def place():
+        for widget in reversed(WIDGETS):
+            turn_to(widget)
+            if (empty := an_empty_place()) is not None:
+                return empty
+
+    touch(until("an empty place", place, 60), hold=1200)
     tap("Widgets")
     tap("Browse")
     tap("Alarm Switch", scroll=True)
-    for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
+    for kind in WIDGETS:
         def look():
             node = find(kind)
             if node is None:
@@ -1433,8 +1511,8 @@ def look_at_the_list():
 
         until(f"the {kind} in the list", look)
         time.sleep(1)
-        shot(f"list-{kind.split()[1]}")
-    say("the phone's own list of widgets has all three")
+        shot(f"list-{short(kind)}")
+    say("the phone's own list of widgets has all of them")
     go_home()
 
 
@@ -1448,15 +1526,17 @@ def widgets(monday, _):
     time.sleep(4)
     shot("page")
     read_the_clock("the page of widgets")
-    for kind in ("Alarm switch", "Alarm sun", "Alarm week"):
+    for kind in WIDGETS:
         add_from_the_page(kind)
     tap("Back")
     until("the page before it", lambda: find("Your alarms"))
     read_the_clock("the page behind More")
     go_home()
     time.sleep(3)
-    shot("all-three")
-    switch_on_the_widgets(monday)
+    shot("home-screen")
+    read_the_clocks()
+    switch_on_each(monday)
+    switch_on_days(monday)
     change_your_mind(monday)
     touch_them_by_accident(monday)
     start_the_home_screen_again()

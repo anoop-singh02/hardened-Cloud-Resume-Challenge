@@ -1,11 +1,17 @@
 <resources>
     <string name="app_name">Alarm Switch</string>
-    <string name="widget_name">Alarm switch</string>
-    <string name="widget_description">Turns all your alarms on or off with one tap</string>
-    <string name="sun_name">Alarm sun</string>
-    <string name="sun_description">The same switch as a sun, with a ray for each alarm</string>
+    <string name="switch_name">Alarm switch</string>
+    <string name="switch_description">Turns all your alarms on or off with one tap</string>
+    <string name="sunrise_name">Alarm sunrise</string>
+    <string name="sunrise_description">The same switch, with a time you can read across the room</string>
+    <string name="clock_name">Alarm clock</string>
+    <string name="clock_description">What time it is, and the switch for your next alarms</string>
+    <string name="dial_name">Alarm dial</string>
+    <string name="dial_description">A clock with a mark for each alarm. Tap it to turn them all on or off</string>
     <string name="week_name">Alarm week</string>
     <string name="week_description">The next seven days. Tap a day to switch its alarms off or on</string>
+    <string name="button_name">Alarm button</string>
+    <string name="button_description">The smallest switch: a sun or a moon to tap</string>
     <string name="tile_name">Alarms</string>
     <string name="pick_sound">Alarm sound</string>
 </resources>

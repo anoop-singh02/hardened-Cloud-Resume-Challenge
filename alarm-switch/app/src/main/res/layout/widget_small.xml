@@ -1,20 +1,15 @@
-<!-- Two or three columns: the time over the switch. -->
+<!-- Two or three columns, and low: the times over the switch. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_plate"
-    android:clipToOutline="true"
+    style="@style/WidgetPlate"
     android:theme="@style/Theme.AlarmSwitch.Widget">
 
     <ImageView
-        android:id="@+id/stairs"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:scaleType="fitXY" />
+        android:id="@+id/picture"
+        style="@style/WidgetPicture" />
 
     <LinearLayout
+        android:id="@+id/words"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
@@ -22,44 +17,38 @@
 
         <TextView
             android:id="@+id/headline"
-            style="@style/WidgetText.Headline"
+            style="@style/WidgetText.Strong"
             android:layout_width="match_parent"
             android:layout_height="24dp"
             android:layout_marginHorizontal="14dp"
-            android:autoSizeMaxTextSize="18sp"
-            android:autoSizeMinTextSize="6dp"
-            android:autoSizeTextType="uniform"
-            android:gravity="center" />
+            android:gravity="center"
+            android:autoSizeMaxTextSize="18sp" />
 
         <!-- The code makes it high enough for one line or for two. -->
         <TextView
             android:id="@+id/detail"
-            style="@style/WidgetText.Detail"
+            style="@style/WidgetText"
             android:layout_width="match_parent"
             android:layout_height="17dp"
             android:layout_marginHorizontal="14dp"
             android:layout_marginTop="1dp"
             android:layout_marginBottom="4dp"
-            android:autoSizeMaxTextSize="13sp"
-            android:autoSizeMinTextSize="6dp"
-            android:autoSizeTextType="uniform"
             android:breakStrategy="balanced"
             android:gravity="center"
-            android:maxLines="2" />
+            android:maxLines="2"
+            android:autoSizeMaxTextSize="13sp" />
 
+        <!-- The light of the switch reaches behind the words. -->
         <FrameLayout
             android:id="@+id/flip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="6dp">
+            android:layout_marginTop="-14dp"
+            android:layout_marginBottom="-20dp">
 
-            <Switch
+            <ImageView
                 android:id="@+id/toggle"
-                style="@style/WidgetSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:thumb="@drawable/switch_knob"
-                android:track="@drawable/switch_track" />
+                style="@style/WidgetSwitch" />
         </FrameLayout>
 
         <TextView
@@ -69,9 +58,6 @@
             android:layout_height="46dp"
             android:layout_marginTop="6dp"
             android:autoSizeMaxTextSize="15sp"
-            android:autoSizeMinTextSize="7dp"
-            android:autoSizeTextType="uniform"
-            android:text="Stop"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

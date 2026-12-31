@@ -72,6 +72,7 @@ class WordingTest {
         assertEquals("Tomorrow | 6:00 | AM | to 8:00 AM | 25 alarms", on.run { "$day | $digits | $half | $until | $count" })
         assertEquals(25, on.steps.size)
         assertTrue(on.steps.all { it.state == Step.State.RINGS })
+        assertEquals((360..480 step 5).toList(), on.steps.map { it.minute })
 
         val midway = book.face(at(MONDAY, 6, 41), ZONE, twelve)
         assertEquals("Today | 6:45 | 16 left", midway.run { "$day | $digits | $count" })

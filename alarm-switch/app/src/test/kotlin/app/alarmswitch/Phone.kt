@@ -9,16 +9,21 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.UserHandle
 import android.service.quicksettings.TileService
+import android.text.format.DateFormat
 import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AnalogClock
 import android.widget.RemoteViews
+import android.widget.TextClock
 import androidx.compose.remote.core.operations.Header
 import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.RemoteComposeWriter.HTag
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcProfileFlags
 import androidx.compose.remote.creation.modifiers.RecordingModifier
+import java.time.ZoneId
+import java.util.Calendar
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
@@ -26,7 +31,9 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppWidgetManager
 import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.ShadowTextView
 import org.robolectric.shadows.ShadowTileService
+import org.robolectric.shadows.ShadowView
 import org.robolectric.shadows.ShadowViewGroup
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
@@ -75,6 +82,30 @@ class PhoneWidgets : ShadowAppWidgetManager() {
 /** The usual stand-in draws widgets in a way of its own. This one leaves that to Android. */
 @Implements(AppWidgetHostView::class)
 class PhoneWidgetView : ShadowViewGroup()
+
+/** Shows the time that a test has set. */
+@Implements(AnalogClock::class)
+class PhoneClock : ShadowView() {
+    @RealObject private lateinit var clock: AnalogClock
+
+    @Implementation
+    fun createClock() {
+        val zone: ZoneId? = ReflectionHelpers.getField(clock, "mTimeZone")
+        ReflectionHelpers.setField(clock, "mClock", Time.clock.withZone(zone ?: ZoneId.systemDefault()))
+    }
+}
+
+/** So does this one. */
+@Implements(TextClock::class)
+class PhoneTextClock : ShadowTextView() {
+    @RealObject private lateinit var clock: TextClock
+
+    @Implementation
+    fun onTimeChanged() {
+        val time = Calendar.getInstance().apply { timeInMillis = Time.now().toEpochMilli() }
+        clock.text = DateFormat.format(ReflectionHelpers.getField<CharSequence>(clock, "mFormat"), time)
+    }
+}
 
 /** Refuses a film that is only a part of a widget, like Android 17 since its second update. */
 @Implements(RemoteViews::class)

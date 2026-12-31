@@ -14,6 +14,7 @@ import androidx.core.view.descendants
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
 import app.alarmswitch.ui.WidgetsScreen
+import app.alarmswitch.widget.Kind
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -50,28 +51,55 @@ class WidgetsPageTest {
 
     private fun views() = compose.activity.window.decorView.let { (it as ViewGroup).descendants.toList() }
 
-    /** How many of the three are films at the moment. */
-    private fun films() = views().count { it::class.simpleName == "RemoteComposePlayer" }
+    /** What holds the widgets, in the order of [Kind]. */
+    private fun frames() = views().filter { it.parent::class.simpleName == "ViewFactoryHolder" }
+
+    /** Those that are films at the moment. */
+    private fun films() = frames().zip(Kind.entries).filter { (frame, _) -> (frame as ViewGroup).getChildAt(0)::class.simpleName == "RemoteComposePlayer" }.map { it.second }
 
     /** The words on the widgets that are not. */
     private fun words() = views().filterIsInstance<TextView>().filter { it.isShown }.map { "${it.text}" }
 
-    private fun touch(widget: String) = compose.onNodeWithContentDescription("What $widget looks like").performClick()
+    private fun find(kind: Kind) = compose.onNodeWithContentDescription("What ${night.app.getString(kind.title)} looks like").also {
+        compose.mainClock.autoAdvance = true
+        it.performScrollTo()
+        compose.mainClock.autoAdvance = false
+    }
+
+    private fun touch(kind: Kind) {
+        find(kind).performClick()
+        pass(100)
+    }
 
     @Test
-    fun `each widget moves once by itself, and again when it is touched`() {
+    fun `each widget moves once by itself as soon as it can be seen, and again when it is touched`() {
         open()
         compose.onNodeWithText("Tap one to see how it moves", substring = true).assertExists()
+        assertEquals(Kind.entries.size, frames().size)
+        assertEquals(emptyList(), films())
         val before = words()
-        assertEquals(0, films())
-        pass(2200)
-        assertEquals(3, films())
-        pass(5000)
-        assertEquals(0, films())
+        val began = mutableListOf<Kind>()
+        var last = films()
+        fun watch(millis: Int) {
+            repeat(millis / 200) {
+                pass(200)
+                val now = films()
+                began += now - last.toSet()
+                last = now
+            }
+        }
+        for (kind in Kind.entries) {
+            find(kind)
+            watch(if (kind in began) 0 else 3000)
+            assertTrue(kind in began, "$kind")
+        }
+        watch(6000)
+        assertEquals(Kind.entries.toList(), began.toList())
+        assertEquals(emptyList(), films())
         assertEquals(before, words())
-        touch("Alarm sun")
-        pass(100)
-        assertEquals(1, films())
+
+        touch(Kind.DIAL)
+        assertEquals(listOf(Kind.DIAL), films())
         pass(5000)
         assertEquals(before, words())
     }
@@ -84,9 +112,13 @@ class WidgetsPageTest {
         assertTrue("Off" !in before)
         pass(5000)
         assertEquals(before, words())
-        touch("Alarm sun")
-        pass(100)
-        assertEquals(0, films())
+        changesPlainly()
+    }
+
+    private fun changesPlainly() {
+        val before = words()
+        touch(Kind.DIAL)
+        assertEquals(emptyList(), films())
         assertEquals(1, words().count { it == "Off" })
         pass(5000)
         assertEquals(before, words())
@@ -114,13 +146,7 @@ class WidgetsPageTest {
     fun `if a film fails nevertheless, the picture is there all the same`() {
         open()
         PhoneFilms.shows = false
-        val before = words()
-        pass(2200)
-        assertEquals(0, films())
-        // One on the sun, and the others on the week.
-        assertTrue(words().count { it == "Off" } > 1)
-        pass(5000)
-        assertEquals(before, words())
+        changesPlainly()
     }
 
     @Test
@@ -140,7 +166,7 @@ class WidgetsPageTest {
     fun `nothing here touches the alarms`() {
         open()
         val book = night.alarms.book.value
-        listOf("Alarm switch", "Alarm sun", "Alarm week").forEach { touch(it); pass(1000) }
+        Kind.entries.forEach { touch(it); pass(1000) }
         assertEquals(book, night.alarms.book.value)
     }
 }

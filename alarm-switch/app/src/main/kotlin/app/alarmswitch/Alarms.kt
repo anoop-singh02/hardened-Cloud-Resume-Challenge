@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
 class Alarms private constructor(private val app: Context) {
     internal val memory = Memory(app)
     private val store = Store(app)
-    private val scheduler = Scheduler(app)
+    internal val scheduler = Scheduler(app)
     private val state = MutableStateFlow(store.load())
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
