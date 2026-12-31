@@ -282,9 +282,15 @@ def read_the_clock(page):
 # The app's pages
 
 
+def open_app():
+    """The way its icon does, which leads to the page it was left on."""
+    icon = f"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {APP}/.ui.MainActivity"
+    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W {icon}")
+
+
 def main_screen():
     """Opens the app and goes back to its first page, whichever it was left on. Gives how many pages that took."""
-    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -W -n {APP}/.ui.MainActivity")
+    open_app()
     left = []
 
     def look():
@@ -452,7 +458,14 @@ def set_the_alarms(apk):
 
 
 def add_from_the_page(kind):
-    """The app's page of widgets has a button next to each name."""
+    """The app has been left on its page of widgets, which has a button next to each name.
+
+    Up to version 1.3 that page then stayed open. Since then the home screen opens, with the new one in sight.
+    """
+    stays = version() < 1004
+    question = "Add to home screen|Add automatically"
+    open_app()
+
     def button():
         seen = nodes()
         name = next((middle(node) for node in seen if re.fullmatch(kind, words(node))), None)
@@ -464,11 +477,14 @@ def add_from_the_page(kind):
         return next(iter(near), None)
 
     touch(until(f"a button to add the {kind}", button))
-    until("the home screen's question", lambda: find("Add to home screen|Add automatically"))
+    until("the home screen's question", lambda: find(question))
     time.sleep(1)
     shot(f"add-{short(kind)}")
-    tap("Add to home screen|Add automatically")
-    until("the page again", lambda: find("Widgets"))
+    tap(question)
+    if stays:
+        until("the page again", lambda: find("Widgets"))
+    else:
+        until(f"the home screen to open with the {kind}", lambda: APP not in on_top() and find(question) is None and find(kind))
 
 
 def short(widget):
@@ -479,9 +495,7 @@ def short(widget):
 def add_the_widget():
     follow_the_hint("Choose a widget")
     add_from_the_page("Alarm switch")
-    tap("Back")
-    shell("input keyevent KEYCODE_HOME")
-    until("the widget on the home screen", lambda: find("Alarms for tomorrow"))
+    until("the switch on it", lambda: find("Alarms for tomorrow"))
     # In a hurry, the home screen of the emulator once put the same one there twice. Then Android only draws one of them.
     make_sure("the home screen has added it once", sum(words(node) == "Alarms for tomorrow" for node in nodes()) == 1)
 
@@ -1526,11 +1540,17 @@ def widgets(monday, _):
     time.sleep(4)
     shot("page")
     read_the_clock("the page of widgets")
-    for kind in WIDGETS:
-        add_from_the_page(kind)
     tap("Back")
     until("the page before it", lambda: find("Your alarms"))
     read_the_clock("the page behind More")
+    tap("Widgets", scroll=True)
+    for kind in WIDGETS:
+        add_from_the_page(kind)
+    say("the home screen opens with each new widget, and has all of them")
+    go_home("Alarm switch")
+    tap("6:00 to 8:00 AM")
+    until("the main page", lambda: find("Change time"))
+    say("a tap on a widget opens the app on its main page, wherever it was left")
     go_home()
     time.sleep(3)
     shot("home-screen")

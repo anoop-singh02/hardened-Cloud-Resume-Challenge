@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import app.alarmswitch.Alarms
 import app.alarmswitch.Time
 import app.alarmswitch.core.Book
@@ -71,6 +73,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
     }
     val moves = remember { Widgets.canMove(context) }
     val turns = remember { Mutex() }
+    val add = rememberAdding()
     LaunchedEffect(Unit) { alarms.later { Widgets.advertise(context) } }
 
     Column(Modifier.fillMaxSize().background(shades.night).statusBarsPadding()) {
@@ -96,12 +99,7 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
                                 Text(stringResource(kind.title), color = shades.moon, style = Type.strong)
                                 Text(stringResource(kind.description), Modifier.padding(top = 2.dp), color = shades.moonSoft, style = Type.small)
                             }
-                            PillButton("Add", {
-                                if (!Widgets.offer(context, kind)) {
-                                    val how = "Touch and hold an empty place on your home screen, then tap Widgets."
-                                    Toast.makeText(context, how, Toast.LENGTH_LONG).show()
-                                }
-                            }, strong = true)
+                            PillButton("Add", { add(kind) }, strong = true)
                         }
                     }
                 }
@@ -111,6 +109,32 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
                 Modifier.padding(top = 8.dp), color = shades.moonSoft, style = Type.small,
             )
             Spacer(Modifier.height(24.dp).navigationBarsPadding())
+        }
+    }
+}
+
+/**
+ * Asks the home screen for a widget, and opens it as soon as it has one more. It only puts them in their places when
+ * somebody looks. If several are waiting by then, some home screens crash, and all of them are gone.
+ */
+@Composable
+private fun rememberAdding(): (Kind) -> Unit {
+    val context = LocalContext.current
+    // What it was asked for, and how many of those it had before.
+    var asked by remember { mutableStateOf<Pair<Kind, Int>?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        asked?.let { (kind, before) -> if (Widgets.placed(context, kind) > before) context.openHomeScreen() }
+        asked = null
+    }
+    // Whoever pulls it to its place sees the home screen on the way, and may come back to this page much later.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { asked = null }
+    return { kind ->
+        val before = Widgets.placed(context, kind)
+        if (Widgets.offer(context, kind)) {
+            asked = kind to before
+        } else {
+            val how = "Touch and hold an empty place on your home screen, then tap Widgets."
+            Toast.makeText(context, how, Toast.LENGTH_LONG).show()
         }
     }
 }

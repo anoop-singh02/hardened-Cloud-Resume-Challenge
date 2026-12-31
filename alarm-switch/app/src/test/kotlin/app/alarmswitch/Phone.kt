@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
+import android.os.Bundle
 import android.os.UserHandle
 import android.service.quicksettings.TileService
 import android.text.format.DateFormat
@@ -54,6 +55,11 @@ class PhoneWidgets : ShadowAppWidgetManager() {
     public override fun getAppWidgetIds(name: ComponentName): IntArray =
         if (broken) error("No paper") else super.getAppWidgetIds(name)
 
+    /** The usual stand-in adds every widget it is asked for. A home screen asks first. */
+    @Implementation
+    public override fun requestPinAppWidget(name: ComponentName, extras: Bundle?, added: PendingIntent?): Boolean =
+        if (wanted) super.requestPinAppWidget(name, extras, added) else isRequestPinAppWidgetSupported
+
     @Implementation
     public override fun updateAppWidget(id: Int, views: RemoteViews) = shows(id, views)
 
@@ -75,6 +81,7 @@ class PhoneWidgets : ShadowAppWidgetManager() {
 
     companion object {
         var broken = false
+        var wanted = true
         var shows: (Int, RemoteViews) -> Unit = { _, _ -> }
     }
 }

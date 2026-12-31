@@ -1,5 +1,6 @@
 package app.alarmswitch.ui
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +40,9 @@ import app.alarmswitch.ring.RingService
 import app.alarmswitch.update.Updates
 
 class MainActivity : ComponentActivity() {
+    /** How often a widget or a notification has led here while the app was still open. */
+    private var calls by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -55,10 +60,16 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(shades.night)) {
                     // Whatever the app was opened for, a ringing alarm comes first. Its page stays a
                     // while after Stop, or a second tap would land on whatever is underneath.
-                    if (ringing != null || alarmPage) RingScreen(onClose = { alarmPage = false }) else Pages(alarms, book)
+                    if (ringing != null || alarmPage) RingScreen(onClose = { alarmPage = false }) else Pages(alarms, book, calls)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // The icon leads back to the page that was left open. All the others are about the next alarms.
+        if (intent.action != Intent.ACTION_MAIN) calls++
     }
 
     override fun onStart() {
@@ -83,7 +94,7 @@ private const val WIDGETS = "widgets"
 private fun before(path: String) = path.substringBeforeLast('/', missingDelimiterValue = HOME)
 
 @Composable
-internal fun Pages(alarms: Alarms, book: Book) {
+internal fun Pages(alarms: Alarms, book: Book, calls: Int = 0) {
     if (book.sets.isEmpty()) {
         Welcome(alarms)
         return
@@ -91,6 +102,8 @@ internal fun Pages(alarms: Alarms, book: Book) {
     // The pages that led here, as in "home/more/edit:3". The edit page without a number is for a new set.
     var path by rememberSaveable { mutableStateOf(HOME) }
     BackHandler(path != HOME) { path = before(path) }
+    // What somebody is in the middle of changing stays open.
+    LaunchedEffect(calls) { if (calls > 0 && !path.substringAfterLast('/').startsWith(EDIT)) path = HOME }
 
     AnimatedContent(
         targetState = path,

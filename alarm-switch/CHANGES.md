@@ -8,7 +8,8 @@ To release, add an entry on top and merge it to `main`. See the README.
 A whole new look. The sun is up when your alarms are on, and it is night when they are off. There are
 six new colors: pick yours under More, Settings, Color. And there are six new widgets: the switch, a
 sunrise, a clock, a dial with a mark for every alarm, the week, and a small button. You find them
-under More, Widgets. The ones on your home screen change by themselves.
+under More, Widgets: tap Add, and it is on your home screen. The ones you have there already change
+by themselves.
 
 ## 1.3
 

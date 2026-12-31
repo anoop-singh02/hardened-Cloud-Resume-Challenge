@@ -21,11 +21,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
+import androidx.test.platform.app.InstrumentationRegistry
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.ui.MainActivity
 import app.alarmswitch.ui.Pages
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
+import app.alarmswitch.widget.openApp
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import org.junit.Rule
@@ -85,6 +87,30 @@ class PagesTest {
             }
             way()
             isOpen("Change time")
+        }
+    }
+
+    @Test
+    fun `a widget opens the main page, and the icon the page that was left open`() {
+        night.with(MORNING)
+        val widget = shadowOf(openApp(night.app)).savedIntent
+        val icon = night.app.packageManager.getLaunchIntentForPackage(night.app.packageName)!!
+        fun come(way: Intent) = compose.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, way) }
+        fun isOpen(page: String) = compose.onNodeWithText(page).assertExists()
+
+        open("More")
+        open("Widgets")
+        come(icon)
+        isOpen("Alarm dial")
+        repeat(2) {
+            come(widget)
+            isOpen("Change time")
+            open("More")
+            open("6:00 to 8:00 AM")
+            come(widget)
+            isOpen("Change alarms")
+            tap("Close")
+            isOpen("Next 7 days")
         }
     }
 

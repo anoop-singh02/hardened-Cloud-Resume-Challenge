@@ -203,8 +203,10 @@ internal object Widgets {
         }
     }
 
-    fun arePlaced(context: Context): Boolean =
-        AppWidgetManager.getInstance(context)?.let { manager -> Kind.entries.any { manager.ids(context, it).isNotEmpty() } } ?: false
+    /** How many of this kind are on the home screen. */
+    fun placed(context: Context, kind: Kind): Int = AppWidgetManager.getInstance(context)?.ids(context, kind)?.size ?: 0
+
+    fun arePlaced(context: Context): Boolean = Kind.entries.any { placed(context, it) > 0 }
 
     /** Asks the home screen to add one. False if this home screen cannot be asked. */
     fun offer(context: Context, kind: Kind): Boolean {

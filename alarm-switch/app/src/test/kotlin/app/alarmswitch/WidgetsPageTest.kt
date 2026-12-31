@@ -1,6 +1,7 @@
 package app.alarmswitch
 
 import android.appwidget.AppWidgetManager
+import android.content.Intent
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.descendants
+import androidx.lifecycle.Lifecycle
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
 import app.alarmswitch.ui.WidgetsScreen
@@ -149,17 +151,57 @@ class WidgetsPageTest {
         changesPlainly()
     }
 
+    private fun add(possible: Boolean = true) {
+        shadowOf(AppWidgetManager.getInstance(night.app)).setRequestPinAppWidgetSupported(possible)
+        compose.onAllNodesWithText("Add")[1].performScrollTo().performClick()
+    }
+
+    /** What the home screen shows can lie on top of the page, or take its place. */
+    private fun comeBackFrom(state: Lifecycle.State) = with(compose.activityRule.scenario) {
+        moveToState(state)
+        moveToState(Lifecycle.State.RESUMED)
+    }
+
+    /** What has been opened since the last time. */
+    private fun opened(): Set<String>? = shadowOf(compose.activity).nextStartedActivity?.categories
+
     @Test
     fun `Add asks the home screen, and says what to do if that cannot be asked`() {
         open()
-        val phone = shadowOf(AppWidgetManager.getInstance(night.app))
-        fun add() = compose.onAllNodesWithText("Add")[1].performScrollTo().performClick()
-        phone.setRequestPinAppWidgetSupported(true)
         add()
         assertNull(ShadowToast.getLatestToast())
-        phone.setRequestPinAppWidgetSupported(false)
-        add()
+        add(possible = false)
         assertEquals("Touch and hold an empty place on your home screen, then tap Widgets.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `the home screen opens once it has the new one, each time`() {
+        open()
+        repeat(2) {
+            add()
+            assertNull(opened())
+            comeBackFrom(Lifecycle.State.STARTED)
+            assertEquals(setOf(Intent.CATEGORY_HOME), opened())
+            // Whoever wants more finds the page as it was.
+            comeBackFrom(Lifecycle.State.CREATED)
+            assertNull(opened())
+        }
+    }
+
+    @Test
+    fun `the page stays for whoever changes their mind, and for whoever pulls it to its place and comes back later`() {
+        open()
+        PhoneWidgets.wanted = false
+        add()
+        comeBackFrom(Lifecycle.State.STARTED)
+        assertNull(opened())
+        PhoneWidgets.wanted = true
+        add()
+        comeBackFrom(Lifecycle.State.CREATED)
+        assertNull(opened())
+        add(possible = false)
+        comeBackFrom(Lifecycle.State.STARTED)
+        assertNull(opened())
     }
 
     @Test
