@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.alarmswitch.Alarms
 import app.alarmswitch.Time
 import app.alarmswitch.core.Book
@@ -55,7 +57,9 @@ import app.alarmswitch.widget.WidgetDrawing
 import app.alarmswitch.widget.Widgets
 import app.alarmswitch.wording
 import java.time.ZoneId
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -114,24 +118,35 @@ internal fun WidgetsScreen(alarms: Alarms, book: Book, onClose: () -> Unit) {
 }
 
 /**
- * Asks the home screen for a widget, and opens it as soon as it has one more. It only puts them in their places when
+ * Asks the home screen for a widget, and opens it when it has one more. It only puts them in their places when
  * somebody looks. If several are waiting by then, some home screens crash, and all of them are gone.
  */
 @Composable
 private fun rememberAdding(): (Kind) -> Unit {
     val context = LocalContext.current
-    // What it was asked for, and how many of those it had before.
-    var asked by remember { mutableStateOf<Pair<Kind, Int>?>(null) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        asked?.let { (kind, before) -> if (Widgets.placed(context, kind) > before) context.openHomeScreen() }
-        asked = null
+    val scope = rememberCoroutineScope()
+    // How many it had when it was asked for more.
+    var before by remember { mutableStateOf<Int?>(null) }
+    var opening by remember { mutableStateOf<Job?>(null) }
+    LifecycleResumeEffect(Unit) {
+        if (Widgets.placed(context) > (before ?: Int.MAX_VALUE)) {
+            opening = scope.launch {
+                // If it is opened while its own question is still moving away, it can put the new one there twice.
+                delay(1000)
+                context.openHomeScreen()
+            }
+        } else {
+            before = null
+        }
+        onPauseOrDispose { opening?.cancel() }
     }
     // Whoever pulls it to its place sees the home screen on the way, and may come back to this page much later.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { asked = null }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { before = null }
     return { kind ->
-        val before = Widgets.placed(context, kind)
+        opening?.cancel()
+        val now = Widgets.placed(context)
         if (Widgets.offer(context, kind)) {
-            asked = kind to before
+            before = before ?: now
         } else {
             val how = "Touch and hold an empty place on your home screen, then tap Widgets."
             Toast.makeText(context, how, Toast.LENGTH_LONG).show()

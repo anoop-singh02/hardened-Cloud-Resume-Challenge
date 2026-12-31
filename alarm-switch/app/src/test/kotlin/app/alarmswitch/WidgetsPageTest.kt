@@ -175,32 +175,62 @@ class WidgetsPageTest {
     }
 
     @Test
-    fun `the home screen opens once it has the new one, each time`() {
+    fun `the home screen opens once it has the new one and its question is out of the way, each time`() {
         open()
         repeat(2) {
             add()
             assertNull(opened())
             comeBackFrom(Lifecycle.State.STARTED)
+            pass(900)
+            assertNull(opened())
+            pass(200)
             assertEquals(setOf(Intent.CATEGORY_HOME), opened())
             // Whoever wants more finds the page as it was.
             comeBackFrom(Lifecycle.State.CREATED)
+            pass(5000)
             assertNull(opened())
         }
     }
 
     @Test
-    fun `the page stays for whoever changes their mind, and for whoever pulls it to its place and comes back later`() {
+    fun `it does not open in the middle of the next question, but after it, whatever the answer is`() {
+        open()
+        add()
+        comeBackFrom(Lifecycle.State.STARTED)
+        pass(500)
+        PhoneWidgets.wanted = false
+        add()
+        pass(5000)
+        assertNull(opened())
+        comeBackFrom(Lifecycle.State.STARTED)
+        pass(1100)
+        assertEquals(setOf(Intent.CATEGORY_HOME), opened())
+    }
+
+    @Test
+    fun `the page stays for whoever changes their mind, and for whoever goes elsewhere or pulls it to its place and comes back later`() {
         open()
         PhoneWidgets.wanted = false
         add()
         comeBackFrom(Lifecycle.State.STARTED)
+        pass(5000)
         assertNull(opened())
         PhoneWidgets.wanted = true
         add()
         comeBackFrom(Lifecycle.State.CREATED)
+        pass(5000)
+        assertNull(opened())
+        add()
+        comeBackFrom(Lifecycle.State.STARTED)
+        pass(500)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        pass(5000)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        pass(5000)
         assertNull(opened())
         add(possible = false)
         comeBackFrom(Lifecycle.State.STARTED)
+        pass(5000)
         assertNull(opened())
     }
 

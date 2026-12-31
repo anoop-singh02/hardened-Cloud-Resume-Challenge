@@ -157,7 +157,7 @@ internal enum class Hint(val key: String) { OLD_ALARMS("old alarms"), PLACE("pla
 /** The first one that is neither done nor waved away. */
 @Composable
 internal fun rememberHint(alarms: Alarms, settled: Set<String> = alarms.memory.settled): Hint? {
-    val placed = rememberOnReturn { Widgets.arePlaced(this) }
+    val placed = rememberOnReturn { Widgets.placed(this) > 0 }
     val updates = Updates.of(LocalContext.current)
     val mayUpdate = rememberOnReturn { updates.allowed }
     return Hint.entries.firstOrNull { hint ->
