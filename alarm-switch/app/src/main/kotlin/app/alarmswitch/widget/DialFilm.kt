@@ -40,7 +40,7 @@ internal class DialFilm(private val context: Context, private val from: DialDraw
                 marks(before, after)
                 for (id in TEXTS) text(before.still, after.still, id, turn, Still.WORD)
                 with(Hands(after.dial.x, after.dial.y, after.dial.radius, Time.now().atZone(ZoneId.systemDefault()).toLocalTime())) {
-                    hour(light)
+                    hour(to.palette, light)
                     minute(to.palette, light)
                 }
             }

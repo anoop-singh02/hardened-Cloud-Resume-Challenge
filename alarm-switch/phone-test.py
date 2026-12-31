@@ -1516,16 +1516,25 @@ def look_at_the_list():
     tap("Widgets")
     tap("Browse")
     tap("Alarm Switch", scroll=True)
-    for kind in WIDGETS:
-        def look():
-            node = find(kind)
-            if node is None:
-                shell("input swipe 540 1700 540 1300 400")
-            return node
+    # The phone puts the wide ones first, so they do not come in the order in which the app has them.
+    missing = list(WIDGETS)
 
-        until(f"the {kind} in the list", look)
+    def look():
         time.sleep(1)
-        shot(f"list-{short(kind)}")
+        there = {words(node) for node in nodes()}
+        seen = [kind for kind in missing if kind in there]
+        if seen:
+            shot("list-" + "-".join(map(short, seen)))
+        for kind in seen:
+            missing.remove(kind)
+        if missing:
+            shell("input swipe 540 1700 540 1300 400")
+        return not missing
+
+    try:
+        until("all of them in the list", look, 90)
+    finally:
+        print("    Not in the list:", ", ".join(missing) or "none", flush=True)
     say("the phone's own list of widgets has all of them")
     go_home()
 

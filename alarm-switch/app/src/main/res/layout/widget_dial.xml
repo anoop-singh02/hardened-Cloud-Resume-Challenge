@@ -34,7 +34,7 @@
             android:gravity="center"
             android:autoSizeMaxTextSize="60dp" />
 
-        <!-- The hands go over the words, as on any clock, but not over a button. -->
+        <!-- The hands go over the words, as on any clock, but not over a button. They have a dark edge for it. -->
         <AnalogClock
             android:id="@+id/hands"
             android:layout_width="match_parent"

@@ -102,20 +102,24 @@ internal fun <N> Paper<N>.dim(dial: Dial, mark: Dial.Mark, strength: N?) = strok
 
 /** The two hands of a clock around a point, at a time, and what holds them together. */
 internal class Hands(private val x: Float, private val y: Float, private val radius: Float, private val at: LocalTime) {
-    fun <N> Paper<N>.hour(light: N) = hand((at.hour % 12 + at.minute / 60f) / 12, HOUR, 0.085f, light)
+    fun <N> Paper<N>.hour(palette: Palette, light: N) = hand((at.hour % 12 + at.minute / 60f) / 12, HOUR, 0.085f, palette, light)
 
     fun <N> Paper<N>.minute(palette: Palette, light: N) {
-        hand((at.minute + at.second / 60f) / 60, MINUTE, 0.05f, light)
+        hand((at.minute + at.second / 60f) / 60, MINUTE, 0.05f, palette, light)
         fun hub(size: Float, colour: Int, strength: N? = null) = circle(x.n, y.n, (size * radius).n, Ink.Plain(colour), strength)
         hub(HUB, 0xFF8A90A0.toInt())
         hub(HUB, palette.lit, light)
         hub(0.03f, palette.night)
     }
 
-    private fun <N> Paper<N>.hand(turn: Float, long: Float, thick: Float, light: N) {
+    private fun <N> Paper<N>.hand(turn: Float, long: Float, thick: Float, palette: Palette, light: N) {
         val (across, down) = Dial.direction(turn)
         val tip = (long - thick / 2) * radius
-        stroke(x.n, y.n, (x + tip * across).n, (y + tip * down).n, thick * radius, Ink.Plain(WHITE), light.scaled(0.28f, 0.72f))
+        fun line(thick: Float, colour: Int, strength: N? = null) =
+            stroke(x.n, y.n, (x + tip * across).n, (y + tip * down).n, thick * radius, Ink.Plain(colour), strength)
+        // The words below it are as bright as it is. Without a dark edge, it would make other numbers of them.
+        line(thick + 2 * RIM, palette.night)
+        line(thick, WHITE, light.scaled(0.28f, 0.72f))
     }
 
     companion object {
@@ -123,5 +127,8 @@ internal class Hands(private val x: Float, private val y: Float, private val rad
         const val HOUR = 0.46f
         const val MINUTE = 0.70f
         const val HUB = 0.075f
+
+        /** The dark edge around both hands. */
+        const val RIM = 0.02f
     }
 }

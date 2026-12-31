@@ -109,11 +109,11 @@ internal class DialDrawing(context: Context, scene: Scene, palette: Palette) : W
     private fun Sheet.hands(radius: Float) {
         // Android turns each picture around its middle.
         fun hand(what: String, length: Float, width: Float, draw: Picture.(Hands) -> Unit) {
-            val (w, h) = (width * radius + 2) to (2 * length * radius + 2)
+            val (w, h) = (width * radius + 2) to (2 * (length + Hands.RIM) * radius + 2)
             val hands = Hands(w * dp / 2, h * dp / 2, radius * dp, LocalTime.MIDNIGHT)
             views.setIcon(R.id.hands, what, Icon.createWithBitmap(picture(what to radius, w, h) { draw(hands) }))
         }
-        hand("setHourHand", Hands.HOUR, 0.085f) { with(it) { hour(light) } }
+        hand("setHourHand", Hands.HOUR, 0.085f + 2 * Hands.RIM) { with(it) { hour(palette, light) } }
         hand("setMinuteHand", Hands.MINUTE, 2 * Hands.HUB) { with(it) { minute(palette, light) } }
         // This is not only the usual one. It also has a clock tell the time that is not on a screen yet.
         views.setString(R.id.hands, "setTimeZone", null)
