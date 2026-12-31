@@ -1567,7 +1567,9 @@ def close_the_app(monday):
         def gone():
             if not known():
                 return True
-            shell("input swipe 540 1200 540 200 200; sleep 2")
+            # Almost all the way up, and slowly. This phone hears of only a few places on the way, and with a short
+            # and quick one the last of them is often not far enough up.
+            shell("input swipe 540 1780 540 40 1000; sleep 2")
 
         until("it to be gone from there", gone)
 
