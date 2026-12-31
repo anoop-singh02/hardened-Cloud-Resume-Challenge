@@ -34,6 +34,7 @@ has to be running. Screenshots go to phone-test/.
 import contextlib
 import functools
 import http.server
+import itertools
 import json
 import os
 import pathlib
@@ -101,6 +102,7 @@ def fail(what):
         lambda: print(shell("logcat -d -b crash -t 60")),
         lambda: print("Playing:", *players(), sep="\n    "),
         lambda: print(shell("logcat -d | grep -iE 'alarmswitch|PackageInstaller' | grep -vE ' (AppOps|artd|adbd) *:' | tail -120")),
+        lambda: print("The home screen:", shell("logcat -d --pid=$(pidof com.android.launcher3) | cut -c1-300 | tail -80"), sep="\n"),
     ]
     for clue in clues:
         try:
@@ -187,20 +189,20 @@ def go_to_sleep():
 
 def go_home(widget="Alarm (switch|sun|sunrise|clock|dial|week|button)"):
     """Opens the home screen at the page with this widget, or else at the first one that has any."""
-    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    home = "input keyevent KEYCODE_HOME"
+    shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; {home}")
     time.sleep(2)
-    if find(widget) is None:
-        # It opens at the page where it was left. From there, the same button leads to the first one.
-        shell("input keyevent KEYCODE_HOME")
-        time.sleep(1)
+    # It opens at the page where it was left, which can be to the right of the widget's. Then the same button leads to
+    # the first one. Not at once, though: a home screen that was still starting stayed black after a second press.
+    turns = itertools.cycle(["input swipe 950 1500 150 1500 250"] * 3 + [home])
 
     def look():
         # The home screen puts its name on it. While it moves, there is nothing else to know it by.
         if find(widget) is not None:
             return True
-        shell("input swipe 950 1500 150 1500 250")
+        shell(next(turns))
 
-    until(f"the {widget} on the home screen", look, 40, 2)
+    until(f"the {widget} on the home screen", look, 70, 2)
 
 
 def turn_to(widget):
