@@ -2,14 +2,14 @@ package app.alarmswitch
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Path
 import android.util.SizeF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -28,7 +28,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.graphics.Insets
-import androidx.core.graphics.createBitmap
 import androidx.core.view.WindowInsetsCompat
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
@@ -41,6 +40,7 @@ import app.alarmswitch.core.save
 import app.alarmswitch.core.startAt
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.ring.RingScreen
+import app.alarmswitch.ring.imUp
 import app.alarmswitch.ui.EditScreen
 import app.alarmswitch.ui.Hint
 import app.alarmswitch.ui.HomeScreen
@@ -52,11 +52,13 @@ import app.alarmswitch.ui.SwitchTheme
 import app.alarmswitch.ui.WidgetsScreen
 import app.alarmswitch.ui.shades
 import app.alarmswitch.widget.Kind
+import app.alarmswitch.widget.picture
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,7 +66,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-private const val PICTURES = "build/pictures"
+const val PICTURES = "build/pictures"
 
 /** Draws everything the app can look like. What it drew is in app/build/pictures. */
 @RunWith(RobolectricTestRunner::class)
@@ -110,6 +112,22 @@ class PicturesTest {
         home("home-off")
     }
 
+    /** Next to a word it would look like a full stop, and behind a letter like a speck of dust. */
+    @Test
+    fun `no star is near the words`() {
+        sunday.with(MORNING, swim)
+        sunday.alarms.switch(false)
+        home("home-stars")
+        val words = listOf("Tomorrow", "6:00", "AM", "to 8:00 AM", "Off. Back on Tuesday at 6:00 AM")
+            .map { compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        val all = Rect(words.minOf { it.left }, words.minOf { it.top }, words.maxOf { it.right }, words.maxOf { it.bottom })
+        val sky = BitmapFactory.decodeFile("$PICTURES/home-stars.png")
+        val lights = (0 until 2 * all.bottom.toInt()).flatMap { y -> (0 until sky.width).map { x -> Offset(x.toFloat(), y.toFloat()) } }
+            .filter { at -> sky.getPixel(at.x.toInt(), at.y.toInt()) and 0xFF > 32 && words.none { it.contains(at) } }
+        assertTrue(lights.size > 100, "Only ${lights.size} of its pixels shine")
+        assertEquals(emptyList(), lights.filter(all::contains))
+    }
+
     @Test
     fun `home, choosing another time`() {
         sunday.with(MORNING, swim)
@@ -121,6 +139,13 @@ class PicturesTest {
         sunday.with(MORNING, swim)
         sunday.alarms.change { now, zone -> startAt(june(8, 7), now, zone) }
         home("home-later")
+    }
+
+    @Test
+    @Config(qualifiers = "w918dp-h411dp-land-420dpi")
+    fun `home, on its side`() {
+        sunday.with(MORNING, swim)
+        home("home-wide")
     }
 
     /** Only on small screens and with large letters does it scroll. */
@@ -162,15 +187,38 @@ class PicturesTest {
     fun `the page behind More, later that day`() {
         underWay()
         sunday.alarms.memory.settled = Hint.entries.mapTo(HashSet()) { it.key }
-        sunday.alarms.finish(Where.APP)
+        sunday.alarms.end(Where.APP)
         sunday.settle()
         more("more") { compose.onNodeWithText("Switch off for longer").performClick() }
+    }
+
+    private fun touchTheSwitch() = compose.onNodeWithContentDescription("Alarms for today").performClick()
+
+    @Test
+    fun `home, asking whether somebody is up`() {
+        underWay()
+        home("home-asks") { touchTheSwitch() }
+    }
+
+    @Test
+    fun `home, while it is quiet`() {
+        underWay()
+        sunday.alarms.up(Where.APP)
+        home("home-quiet")
     }
 
     @Test
     fun `home, asking before it switches off the rest of a morning`() {
         underWay()
-        home("home-asks") { compose.onNodeWithContentDescription("Alarms for today").performClick() }
+        sunday.alarms.up(Where.APP)
+        home("home-asks-again") { touchTheSwitch() }
+    }
+
+    @Test
+    fun `home, asking before it switches off a morning that begins soon`() {
+        sunday.with(MORNING, swim)
+        sunday.at(june(8, 5, 40))
+        home("home-asks-early") { touchTheSwitch() }
     }
 
     @Test
@@ -185,9 +233,12 @@ class PicturesTest {
     @Test
     fun `what happened`() {
         underWay()
-        repeat(3) { sunday.nextRing() }
-        sunday.at(june(8, 6, 15, 12))
-        sunday.alarms.finish(Where.ALARM_SCREEN)
+        repeat(2) { sunday.nextRing() }
+        sunday.at(june(8, 6, 10, 12))
+        sunday.alarms.up(Where.ALARM_SCREEN)
+        sunday.nextRing()
+        sunday.at(june(8, 6, 20, 9))
+        sunday.alarms.end(Where.ALARM_SCREEN)
         sunday.settle()
         sunday.at(june(8, 21))
         sunday.alarms.switch(false, Where.WIDGET)
@@ -256,7 +307,7 @@ class PicturesTest {
     fun `settings, the reminder`() = settings("settings-evening", "Evening reminder")
 
     @Test
-    fun `settings, the colour`() = settings("settings-colour", "Colour")
+    fun `settings, the colour`() = settings("settings-colour", "Color")
 
     @Test
     fun `settings, trying one out`() = settings("settings-test", "Test alarm")
@@ -312,82 +363,106 @@ class PicturesTest {
     private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 
     @Test
-    fun `asking about the rest`() = ring("ring-question", 3) { sayImUp() }
+    fun `after saying I'm up`() = ring("ring-quiet", 1) { sayImUp() }
+
+    /** What asks whether that was true. */
+    private fun ringToAsk(name: String, alarms: Int = 1, act: () -> Unit = {}) {
+        sunday.with(MORNING)
+        repeat(alarms) { sunday.nextRing() }
+        sunday.alarms.up(Where.ALARM_SCREEN)
+        sunday.nextRing()
+        screen(name, act) { RingScreen(onClose = {}) }
+    }
+
+    @Test
+    fun `the alarm that asks`() = ringToAsk("ring-question")
 
     @Test
     @Config(qualifiers = "w918dp-h411dp-land-420dpi")
-    fun `asking about the rest, on its side`() = ring("ring-question-wide", 3) { sayImUp() }
+    fun `the alarm that asks, on its side`() = ringToAsk("ring-question-wide")
 
     @Test
-    fun `asking about the last one`() = ring("ring-question-last", 24) { sayImUp() }
+    fun `the alarm that asks about the last one`() = ringToAsk("ring-question-last", alarms = 22)
 
     @Test
-    fun `after switching off the rest`() = ring("ring-finished", 3) {
-        sayImUp()
-        compose.mainClock.advanceTimeBy(500)
+    fun `after switching off the rest`() = ringToAsk("ring-finished") {
         compose.onNodeWithText("Yes, I'm up").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil { sunday.rings().first() == june(9, 6) }
     }
 
+    private fun touchEarly(name: String) {
+        sunday.with(MORNING)
+        sunday.at(june(8, 5, 40))
+        val asks = sunday.alarms.imUp(Where.WIDGET)
+        screen(name) { RingScreen(asks, onClose = {}) }
+    }
+
     @Test
-    fun `what Android draws before the app runs has the app's colours`() {
-        val mint = Palette.of(Colour.MINT, emptyList())
-        val drawn = listOf(R.color.night, R.color.lit, R.color.lit_step, R.color.ink, R.color.ink_soft)
-        assertEquals(
-            listOf(mint.night, mint.lit, mint.litStep, mint.ink, mint.inkSoft).map(Integer::toHexString),
-            drawn.map { Integer.toHexString(sunday.app.getColor(it)) },
-        )
+    fun `after a touch on the widget shortly before the first alarm`() = touchEarly("ring-early")
+
+    @Test
+    @Config(qualifiers = "w918dp-h411dp-land-420dpi")
+    fun `after a touch on the widget shortly before the first alarm, on its side`() = touchEarly("ring-early-wide")
+
+    @Test
+    fun `what Android draws before the app runs has the app's colour`() {
+        val night = Palette.of(Colour.SUNRISE, emptyList()).night
+        assertEquals(Integer.toHexString(night), Integer.toHexString(sunday.app.getColor(R.color.night)))
     }
 
     /** For home screens that cannot ask the app for a picture. If this fails, copy the new ones to res/drawable-xxhdpi. */
     @Test
     fun `the pictures in the list of widgets are how they look`() {
         sunday.with(MORNING)
-        val alike = mapOf(Kind.SUN to R.drawable.sun_preview, Kind.WEEK to R.drawable.week_preview).map { (kind, picture) ->
-            val size = kind.usualSize
-            val widget = sunday.widget(size, kind = kind).getChildAt(0)
-            val drawn = createBitmap(3 * size.width.toInt(), 3 * size.height.toInt())
-            Canvas(drawn).apply {
-                scale(drawn.width / widget.width.toFloat(), drawn.height / widget.height.toFloat())
-                val round = sunday.app.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
-                if (kind == Kind.WEEK) clipPath(Path().apply { addRoundRect(0f, 0f, widget.width.toFloat(), widget.height.toFloat(), round, round, Path.Direction.CW) })
-                widget.draw(this)
-            }
+        val pictures = mapOf(
+            Kind.SWITCH to R.drawable.preview_switch, Kind.SUNRISE to R.drawable.preview_sunrise, Kind.CLOCK to R.drawable.preview_clock,
+            Kind.DIAL to R.drawable.preview_dial, Kind.WEEK to R.drawable.preview_week, Kind.BUTTON to R.drawable.preview_button,
+        )
+        assertEquals(Kind.entries.toSet(), pictures.keys)
+        RuntimeEnvironment.setQualifiers("+xxhdpi")
+        val outdated = pictures.filter { (kind, picture) ->
+            val drawn = sunday.widget(kind.usualSize, kind = kind).picture()
             File("$PICTURES/${sunday.app.resources.getResourceEntryName(picture)}.webp").apply { parentFile!!.mkdirs() }
-                .outputStream().use { drawn.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, it) }
+                .outputStream().use { drawn.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, it) }
             val shipped = BitmapFactory.decodeResource(sunday.app.resources, picture, BitmapFactory.Options().apply { inScaled = false })
-            shipped.width == drawn.width && shipped.height == drawn.height && difference(drawn, shipped) < 5
+            shipped.width != drawn.width || shipped.height != drawn.height || difference(drawn, shipped) > 5
         }
-        assertEquals(listOf(true, true), alike)
+        assertEquals(emptySet(), outdated.keys)
     }
+
+    private val sizes = mapOf(
+        "strip" to SizeF(373f, 98f), "tall" to SizeF(373f, 204f), "small" to SizeF(224f, 98f),
+        "square" to SizeF(162f, 204f), "tiny" to SizeF(77f, 98f),
+    )
+
+    private fun draw(kind: Kind, name: String, size: SizeF, ringing: String? = null, at: Instant = june(7, 21, 10)) =
+        sunday.widget(size, at, ringing, kind).captureRoboImage("$PICTURES/widget-${kind.name.lowercase()}-$name.png")
 
     @Test
     fun widgets() {
         val now = june(7, 21, 10)
         val on = Book().save(MORNING, now, NEW_YORK)
-        val books = mapOf(
-            "on" to on,
-            "off" to on.switchOff(now, NEW_YORK),
-            "kept-off" to on.keepOff(now),
-            "empty" to Book(),
-            "amber" to on.copy(settings = Settings(colour = Colour.AMBER)),
-        )
-        val sizes = mapOf(
-            "strip" to SizeF(373f, 98f), "tall" to SizeF(373f, 196f), "small" to SizeF(224f, 98f),
-            "square" to SizeF(149f, 196f), "tiny" to SizeF(75f, 98f),
-        )
-        for (kind in Kind.entries) {
-            fun draw(name: String, size: SizeF, ringing: String?, at: Instant) =
-                sunday.widget(size, at, ringing, kind).captureRoboImage("$PICTURES/widget-${kind.name.lowercase()}-$name.png")
+        val books = mapOf("on" to on, "off" to on.switchOff(now, NEW_YORK), "kept-off" to on.keepOff(now), "empty" to Book())
+        for (kind in listOf(Kind.SWITCH, Kind.CLOCK, Kind.DIAL, Kind.WEEK)) {
             for ((state, book) in books) for ((shape, size) in sizes) {
                 sunday.alarms.change { _, _ -> book }
-                draw("$shape-$state", size, null, now)
+                draw(kind, "$shape-$state", size)
             }
             sunday.alarms.change { _, _ -> on }
             for ((shape, size) in sizes) {
-                draw("$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
-                draw("$shape-under-way", size, null, june(8, 6, 36))
+                draw(kind, "$shape-ringing", size, "6:35 AM alarm", june(8, 6, 35))
+                draw(kind, "$shape-under-way", size, null, june(8, 6, 36))
             }
+        }
+    }
+
+    /** The widgets in every look, with the alarms that this app was made for. */
+    @Test
+    fun `widgets in every look`() {
+        val daily = MORNING.copy(end = 9 * 60, leftOut = setOf(8 * 60), days = DayOfWeek.entries.toSet())
+        for (look in Colour.entries - Colour.WALLPAPER) {
+            sunday.alarms.change { now, zone -> Book(settings = Settings(colour = look)).save(daily, now, zone) }
+            for (kind in Kind.entries) draw(kind, "look-${look.name.lowercase()}", kind.usualSize)
         }
     }
 }

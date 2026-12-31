@@ -1,0 +1,84 @@
+<!-- A clock, and under it the next alarms with their switch. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/WidgetPlate"
+    android:theme="@style/Theme.AlarmSwitch.Widget">
+
+    <ImageView
+        android:id="@+id/picture"
+        style="@style/WidgetPicture" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="17dp">
+
+        <!-- The code says how high it is, and where it begins. -->
+        <TextClock
+            android:id="@+id/time"
+            style="@style/WidgetText.Time"
+            android:layout_width="match_parent"
+            android:layout_height="104dp"
+            android:layout_marginEnd="20dp"
+            android:letterSpacing="-0.045"
+            android:textFontWeight="400"
+            android:autoSizeMaxTextSize="92sp" />
+
+        <!-- The code sees to it that it ends before the switch if they are at the same height. -->
+        <TextClock
+            android:id="@+id/date"
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="20dp"
+            android:layout_marginTop="-4dp"
+            android:layout_marginEnd="20dp"
+            android:autoSizeMaxTextSize="15sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/headline"
+            style="@style/WidgetText.Strong"
+            android:layout_width="match_parent"
+            android:layout_height="23dp"
+            android:layout_marginEnd="124dp"
+            android:autoSizeMaxTextSize="17sp" />
+
+        <TextView
+            android:id="@+id/detail"
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:layout_marginEnd="124dp"
+            android:autoSizeMaxTextSize="13.5sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/flip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end">
+
+        <ImageView
+            android:id="@+id/toggle"
+            style="@style/WidgetSwitch" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/pill"
+        style="@style/WidgetText.Button"
+        android:layout_width="92dp"
+        android:layout_height="46dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="20dp"
+        android:layout_marginBottom="20dp"
+        android:autoSizeMaxTextSize="15sp"
+        android:visibility="gone" />
+</FrameLayout>

@@ -22,6 +22,12 @@ internal val STILL_WORTH_RINGING: Duration = Duration.ofMinutes(10)
 /** Android does not follow every small correction of the clock, so an alarm can come a little early. */
 val EARLY: Duration = Duration.ofSeconds(30)
 
+/** How long it stays quiet after "I'm up". Whoever was only half awake is asleep again by then. */
+internal val QUIET: Duration = Duration.ofMinutes(10)
+
+/** People are asleep this long before their first alarm, or should be. */
+private val ASLEEP: Duration = Duration.ofHours(3)
+
 /** An alarm due this recently may still be on its way from Android to the app. */
 private val JUST_DUE: Duration = Duration.ofSeconds(2)
 
@@ -49,9 +55,9 @@ data class Stretch(val alarms: List<Occurrence>) {
 fun Book.calendar(after: Instant, zone: ZoneId): Sequence<Occurrence> = alarms(after, zone) { true }
 
 /** The alarms that will actually ring after [after], in order. */
-fun Book.ringing(after: Instant, zone: ZoneId): Sequence<Occurrence> = alarms(after, zone) { !isOff(it) }
+fun Book.ringing(after: Instant, zone: ZoneId): Sequence<Occurrence> = alarms(after, zone) { !isOff(it) }.filterNot(::isOff)
 
-fun Book.isOff(alarm: Occurrence): Boolean = !alarm.again && isOff(alarm.run)
+fun Book.isOff(alarm: Occurrence): Boolean = !alarm.again && (isOff(alarm.run) || up?.quiets(alarm.at) == true)
 
 fun Book.isOff(run: RunKey): Boolean =
     pause?.covers(run.date) == true || skips.any { it.run == run }
@@ -180,12 +186,34 @@ fun Book.look(now: Instant, zone: ZoneId): Look {
  */
 fun Book.underWay(now: Instant, zone: ZoneId): Stretch? = underWay(look(now, zone), now)
 
-/** Whether alarms of [date] are what is still to come of such a morning. */
-fun Book.isUnderWay(date: LocalDate, now: Instant, zone: ZoneId): Boolean =
-    underWay(now, zone)?.alarms.orEmpty().any { it.date == date }
+/** Whether alarms of [date] are what is still to come of such a morning, or of one that begins soon. */
+fun Book.asksFirst(date: LocalDate, now: Instant, zone: ZoneId): Boolean =
+    guarded(now, zone)?.alarms.orEmpty().any { it.date == date }
+
+/** The alarms that nothing may switch off without asking, if there are such now. */
+fun Book.guarded(now: Instant, zone: ZoneId): Stretch? = look(now, zone).let { underWay(it, now) ?: soon(it, now) }
 
 internal fun Book.underWay(look: Look, now: Instant): Stretch? =
     look.left.takeIf { look.on && look.stretch!!.alarms.any { it.at <= now && !isOff(it) } }
+
+/** The alarms of a morning that begins soon. People are asleep by now, so nothing may switch them off without asking. */
+fun Book.soon(now: Instant, zone: ZoneId): Stretch? = soon(look(now, zone), now)
+
+internal fun Book.soon(look: Look, now: Instant): Stretch? =
+    look.left.takeIf { look.on && it!!.first.at <= now + ASLEEP && underWay(look, now) == null }
+
+/** After "I'm up": when an alarm asks whether that is true, if that is still to come. */
+fun Book.asksAt(now: Instant): Instant? = up?.takeIf { it.asks && it.until > now }?.until
+
+/** Whether [alarm] is the one that asks. */
+fun Book.asks(alarm: Occurrence): Boolean = up?.asks == true && up.until == alarm.at
+
+/** The alarm that would ask if somebody said "I'm up" [now]: the first one after ten quiet minutes, or else the last one. */
+fun Book.wouldAsk(now: Instant, zone: ZoneId): Instant? {
+    val rest = underWay(now, zone) ?: return null
+    val soonest = now.truncatedTo(ChronoUnit.MINUTES) + QUIET
+    return (rest.alarms.firstOrNull { it.at >= soonest } ?: rest.last).at
+}
 
 /**
  * Times to choose from for the first of the alarms that the switch shows: the usual one, if it is still to
@@ -261,9 +289,11 @@ fun Book.osPlan(now: Instant, zone: ZoneId, lastRang: Instant? = null): OsPlan {
     // An alarm that is off passes silently, but the switch moves on to the next stretch.
     // One second late, so that it never gets ahead of an alarm due at the same moment.
     val next = calendar(now, zone).firstOrNull()?.at?.plusSeconds(1)
+    // From then on, a tap on a widget asks before it switches anything off.
+    val soon = ringing(now, zone).firstOrNull()?.at?.minus(ASLEEP)?.takeIf { it > now }
     return OsPlan(
         rings = ringing(since, zone).distinctBy { it.at }.take(ALARMS_AHEAD).toList(),
-        refreshAt = listOfNotNull(midnight, next).min(),
+        refreshAt = listOfNotNull(midnight, next, soon).min(),
         eveningCheckAt = eveningCheckAt(now, zone),
     )
 }

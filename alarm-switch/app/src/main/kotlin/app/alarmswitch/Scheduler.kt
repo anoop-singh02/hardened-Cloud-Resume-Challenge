@@ -5,6 +5,7 @@ import android.app.AlarmManager.AlarmClockInfo
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import app.alarmswitch.core.ALARMS_AHEAD
 import app.alarmswitch.core.OsPlan
 import app.alarmswitch.ui.MainActivity
@@ -41,6 +42,11 @@ internal class Scheduler(private val app: Context) {
      * clock, instead of ringing right here, gives it the same rights as an alarm on time.
      */
     fun ringLate(at: Instant) = ring(LATE_SLOT, at, Time.now().plusSeconds(2))
+
+    /** Has the widgets stand still again in a few seconds, even if the app has ended by then. */
+    fun settleWidgets() = clock.setExact(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 5_000, wake(ClockReceiver.SETTLE))
+
+    fun widgetsHaveSettled() = cancel(ClockReceiver.SETTLE)
 
     /** An "alarm clock" alarm is the only kind Android never delays to save battery. */
     private fun ring(slot: Int, at: Instant, wakeAt: Instant) {

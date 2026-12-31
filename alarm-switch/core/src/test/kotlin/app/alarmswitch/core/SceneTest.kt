@@ -86,9 +86,11 @@ class SceneTest {
     }
 
     @Test
-    fun `only today asks, and only while its morning is under way`() {
+    fun `only today asks, and only while its morning is under way or near`() {
         assertTrue(book.at(evening).week.none { it.asks })
-        assertTrue(book.at(june(8, 5, 59)).week.none { it.asks })
+        assertTrue(book.at(june(8, 2, 59)).week.none { it.asks })
+        assertEquals(listOf(day(8)), book.at(june(8, 5, 59)).week.filter { it.asks }.map { it.date })
+        assertFalse(book.at(june(8, 5, 59)).morning)
         assertEquals(listOf(day(8)), book.at(june(8, 6, 1)).week.filter { it.asks }.map { it.date })
         assertTrue(book.at(june(8, 6, 1)).morning)
         assertTrue(book.at(june(8, 8, 0)).week.none { it.asks })

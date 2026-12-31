@@ -1,16 +1,16 @@
 package app.alarmswitch.ui
 
+import android.graphics.RectF
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -39,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -62,18 +65,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.alarmswitch.Picture
 import app.alarmswitch.R
-import app.alarmswitch.Stairs
 import app.alarmswitch.Time
-import app.alarmswitch.core.Step
+import app.alarmswitch.lamp
 import java.time.Instant
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** The current minute, kept up to date while the screen is showing. */
@@ -92,86 +93,33 @@ fun rememberNow(): Instant {
     return now
 }
 
-/**
- * The run of alarms, one step each, as tall as it is loud. When the alarms come on the steps
- * rise from left to right, and when they go off they sink again.
- */
+/** Draws on a screen of the app what the widgets and the icon show as well. */
+internal fun DrawScope.paper(draw: Picture.() -> Unit) = drawIntoCanvas { Picture(it.nativeCanvas).draw() }
+
+/** How far the sun is up: from 0, when the alarms are off, to 1. */
 @Composable
-fun Staircase(
-    steps: List<Step>,
-    colour: Color,
-    modifier: Modifier = Modifier,
-    reach: Float = 1f,
-    picked: Int = -1,
-    pickedColour: Color = colour,
-) {
-    val on = steps.any { it.state == Step.State.RINGS }
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(on) { rise.animateTo(if (on) 1f else 0f, tween(if (on) 900 else 450, easing = FastOutSlowInEasing)) }
-    // While they sink, the steps still need the heights they had when they were on.
-    val tall = Stairs.heights(steps.map { it.copy(state = Step.State.RINGS) }, reach)
+internal fun rememberLight(on: Boolean): State<Float> =
+    animateFloatAsState(if (on) 1f else 0f, tween(if (on) 900 else 600, easing = FastOutSlowInEasing), label = "light")
 
-    Canvas(modifier) {
-        if (steps.isEmpty()) return@Canvas
-        val heights = tall.mapIndexed { i, height ->
-            val turn = 0.5f * i / steps.size
-            val share = ((rise.value * 1.5f) - turn).coerceIn(0f, 1f)
-            Stairs.FLAT + (height - Stairs.FLAT) * share
-        }
-        fun draw(colour: Color, which: (Int) -> Boolean) =
-            drawPath(Stairs.path(heights, size.width, size.height, which).asComposePath(), colour)
-        draw(colour) { steps[it].state != Step.State.PASSED && it != picked }
-        draw(colour.copy(alpha = colour.alpha * PASSED)) { steps[it].state == Step.State.PASSED && it != picked }
-        if (picked in steps.indices) draw(pickedColour) { it == picked }
-    }
-}
-
-/** How strongly alarms that have already gone off this morning are drawn. */
-const val PASSED = 0.4f
-
-/** The switch, the same shape as on the widget. [bright] is whether it sits on a lit surface. */
+/** The switch, as on the widgets: its knob is the sun or the moon. */
 @Composable
-fun LampSwitch(
-    on: Boolean,
-    onChange: (Boolean) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    height: Dp = 48.dp,
-    bright: Boolean = false,
-) {
-    val shades = shades
-    val track by animateColorAsState(if (!on) shades.offTrack else if (bright) shades.ink else shades.lit, label = "track")
-    val knob by animateColorAsState(if (!on) shades.moonSoft else if (bright) shades.lit else shades.ink, label = "knob")
-    val slide by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 480f), label = "slide")
+fun LampSwitch(on: Boolean, onChange: (Boolean) -> Unit, label: String, modifier: Modifier = Modifier, height: Dp = 46.dp) {
+    val palette = shades.palette
+    val place by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 420f), label = "place")
+    val light by rememberLight(on)
     val haptics = LocalHapticFeedback.current
-    val style = Type.button.copy(fontSize = Type.button.fontSize * (height / 54.dp).coerceIn(0.85f, 1.2f))
     Box(
         modifier
-            .size(height * 2, height)
+            .size(height * 1.92f, height)
+            // Its light goes beyond it.
+            .drawBehind { paper { lamp(RectF(0f, 0f, size.width, size.height), density, palette, place, light) } }
             .clip(CircleShape)
-            .background(track)
             .toggleable(on, role = Role.Switch) {
                 haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
             }
             .semantics { contentDescription = label },
-    ) {
-        // Screen readers already hear the state from the switch itself.
-        val word = Modifier.size(height).padding(horizontal = height * 0.05f).clearAndSetSemantics {}
-        Box(word.align(Alignment.CenterStart).alpha(slide.coerceIn(0f, 1f)), Alignment.Center) {
-            Text("On", color = knob, style = style, maxLines = 1, softWrap = false)
-        }
-        Box(word.align(Alignment.CenterEnd).alpha((1 - slide).coerceIn(0f, 1f)), Alignment.Center) {
-            Text("Off", color = shades.moon, style = style, maxLines = 1, softWrap = false)
-        }
-        Box(
-            Modifier
-                .offset { IntOffset((height.toPx() * slide).roundToInt(), 0) }
-                .size(height)
-                .padding(height * 0.095f)
-                .background(knob, CircleShape),
-        )
-    }
+    )
 }
 
 /** Words that stay on one line. Where there is not enough room, the letters become smaller, so nothing is cut off. */
@@ -201,6 +149,7 @@ fun PillButton(
             .heightIn(min = height)
             .clip(CircleShape)
             .background(colour)
+            .border(1.dp, if (strong) Color.Transparent else shades.edge, CircleShape)
             .clickable(enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

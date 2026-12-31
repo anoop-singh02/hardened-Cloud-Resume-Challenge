@@ -1,0 +1,65 @@
+<!-- Two columns, two rows: the first alarm over the switch. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/WidgetPlate"
+    android:theme="@style/Theme.AlarmSwitch.Widget">
+
+    <ImageView
+        android:id="@+id/picture"
+        style="@style/WidgetPicture" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="20dp">
+
+        <TextView
+            android:id="@+id/day"
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:autoSizeMaxTextSize="13.5sp" />
+
+        <TextView
+            android:id="@+id/digits"
+            style="@style/WidgetText.Time"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginStart="-2dp"
+            android:autoSizeMaxTextSize="46sp" />
+
+        <!-- The code makes it high enough for one line or for two. -->
+        <TextView
+            android:id="@+id/detail"
+            style="@style/WidgetText.Strong"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:maxLines="2"
+            android:autoSizeMaxTextSize="13.5sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/flip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start">
+
+        <ImageView
+            android:id="@+id/toggle"
+            style="@style/WidgetSwitch" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/pill"
+        style="@style/WidgetText.Button"
+        android:layout_width="92dp"
+        android:layout_height="46dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="18dp"
+        android:layout_marginBottom="20dp"
+        android:autoSizeMaxTextSize="15sp"
+        android:visibility="gone" />
+</FrameLayout>

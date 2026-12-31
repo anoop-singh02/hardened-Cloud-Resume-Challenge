@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -51,24 +53,27 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.alarmswitch.Alarms
 import app.alarmswitch.R
+import app.alarmswitch.Sky
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.DayLook
 import app.alarmswitch.core.DayState
-import app.alarmswitch.core.Step
+import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Why
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.asksFirst
 import app.alarmswitch.core.face
 import app.alarmswitch.core.isOn
-import app.alarmswitch.core.isUnderWay
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.core.lastMorning
 import app.alarmswitch.core.pauseUntil
 import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.toggleDay
 import app.alarmswitch.core.week
+import app.alarmswitch.sky
 import app.alarmswitch.update.Updates
 import app.alarmswitch.widget.Widgets
+import app.alarmswitch.window
 import app.alarmswitch.wording
 import java.time.Instant
 import java.time.LocalDate
@@ -95,6 +100,7 @@ internal fun MoreScreen(
     val record by alarms.diary.events.collectAsStateWithLifecycle()
     val morning = remember(record, today) { record.lastMorning(words, zone) }
     val silence = rememberCaution(alarms, book, now, words)
+    val switchOff = rememberSwitchOff(alarms, book, now, words)
     val opened = rememberSaveable { mutableStateOf("") }
     var choosingDate by rememberSaveable { mutableStateOf(false) }
 
@@ -103,7 +109,8 @@ internal fun MoreScreen(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             NextHint(alarms, onWidgets)
             Week(week, today, words) { day ->
-                silence(book.isUnderWay(day.date, now, zone)) { change { at, z -> toggleDay(day.date, at, z) } }
+                val toggle: Alarms.() -> Unit = { change { at, z -> toggleDay(day.date, at, z) } }
+                if (book.asksFirst(day.date, now, zone)) switchOff(toggle) else alarms.later(toggle)
             }
             Row(Modifier.padding(top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Your alarms", Modifier.weight(1f), color = shades.moon, style = Type.heading)
@@ -113,7 +120,10 @@ internal fun MoreScreen(
                 book.sets.forEach { set ->
                     SetCard(
                         set, set.isOn(now, zone), words, now,
-                        onSwitch = { on -> silence(face.begun && !on) { change { at, z -> setEnabled(set.id, on, at, z) } } },
+                        onSwitch = { on ->
+                            val switch: Alarms.() -> Unit = { change { at, z -> setEnabled(set.id, on, at, z) } }
+                            if (on) alarms.later(switch) else silence(switch)
+                        },
                         onClick = { onEdit(set.id) },
                     )
                 }
@@ -122,7 +132,7 @@ internal fun MoreScreen(
                 Fold("Switch off for longer", if (face.why == Why.PAUSED) face.back else "", opened) {
                     FlowRow(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                         PillButton("Until a date", { choosingDate = true })
-                        PillButton("Until I switch on", { silence(face.begun) { change { at, _ -> keepOff(at) } } })
+                        PillButton("Until I switch on", { silence { change { at, _ -> keepOff(at) } } })
                     }
                 }
                 if (morning != null) Way("What happened", "${words.day(morning.date, today)}: ${morning.text}", onRecord)
@@ -142,12 +152,12 @@ internal fun MoreScreen(
 }
 
 /** What is still to be done on a new phone, or new in this version, one thing after the other. */
-internal enum class Hint(val key: String) { OLD_ALARMS("old alarms"), PLACE("place"), UPDATES("updates"), WIDGETS("widgets") }
+internal enum class Hint(val key: String) { OLD_ALARMS("old alarms"), PLACE("place"), UPDATES("updates"), WIDGETS("widgets of 1.4") }
 
 /** The first one that is neither done nor waved away. */
 @Composable
 internal fun rememberHint(alarms: Alarms, settled: Set<String> = alarms.memory.settled): Hint? {
-    val placed = rememberOnReturn { Widgets.arePlaced(this) }
+    val placed = rememberOnReturn { Widgets.placed(this) > 0 }
     val updates = Updates.of(LocalContext.current)
     val mayUpdate = rememberOnReturn { updates.allowed }
     return Hint.entries.firstOrNull { hint ->
@@ -187,8 +197,8 @@ private fun NextHint(alarms: Alarms, onWidgets: () -> Unit) {
                 "Allow", second = "Not now", onSecond = settle,
             ) { context.open(Updates.of(context).askToBeAllowed()) }
             Hint.WIDGETS -> Prompt(
-                R.drawable.ic_widgets, if (remember { Widgets.canMove(context) }) "New widgets that move" else "New widgets",
-                "A sun with a ray for every alarm, and the next seven days to tap on and off.",
+                R.drawable.ic_widgets, "Six new widgets",
+                "Among them a sunrise, a clock, and a dial with a mark for every alarm. The colors are new too: pick yours in Settings.",
                 "See them", second = "Not now", onSecond = settle,
             ) {
                 settle()
@@ -211,8 +221,10 @@ private fun Week(days: List<DayLook>, today: LocalDate, words: Wording, onTap: (
 @Composable
 private fun DayWindow(day: DayLook, isToday: Boolean, words: Wording, modifier: Modifier, onTap: () -> Unit) {
     val rings = day.state == DayState.RINGS
-    val fill by animateColorAsState(if (rings) shades.lit else shades.card.copy(alpha = if (day.state == DayState.OFF) 1f else 0f), label = "fill")
-    val frame = if (day.state == DayState.OFF || rings) Color.Transparent else shades.control
+    val palette = shades.palette
+    val light by rememberLight(rings)
+    val frame by animateColorAsState(if (rings) Color.Transparent else shades.edge.copy(alpha = 0.13f), label = "frame")
+    val shape = RoundedCornerShape(18.dp)
     val first = day.first?.let { words.digits(it.at) }
     val spoken = buildString {
         append(if (isToday) "Today" else words.day(day.date, day.date.minusDays(3)))
@@ -226,7 +238,7 @@ private fun DayWindow(day: DayLook, isToday: Boolean, words: Wording, modifier: 
     }
     Column(
         modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(shape)
             .toggleable(rings, enabled = day.state != DayState.DONE && first != null, role = Role.Switch) { onTap() }
             .semantics { contentDescription = spoken },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -234,40 +246,50 @@ private fun DayWindow(day: DayLook, isToday: Boolean, words: Wording, modifier: 
         val label = if (isToday) "Today" else words.shortDay(day.date)
         OneLine(label, if (rings) shades.moon else shades.moonSoft, Type.small, Modifier.padding(bottom = 6.dp).clearAndSetSemantics {})
         Box(
-            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(fill)
-                .border(1.5.dp, frame, RoundedCornerShape(18.dp)).padding(horizontal = 3.dp).clearAndSetSemantics {},
+            Modifier.fillMaxWidth().height(64.dp).clip(shape).background(if (day.state == DayState.OFF) shades.card else Color.Transparent)
+                .drawBehind { paper { window(size.width, size.height, words = 0.55f * size.height, palette, light) } }
+                .border(1.dp, frame, shape).padding(start = 3.dp, end = 3.dp, bottom = 10.dp).clearAndSetSemantics {},
             Alignment.Center,
         ) {
             when (day.state) {
-                DayState.RINGS -> OneLine(first!!, shades.ink, Type.strong.copy(fontSize = 14.sp))
+                DayState.RINGS -> OneLine(first!!, Color.White, Type.strong.copy(fontSize = 14.5.sp))
                 DayState.OFF -> OneLine(first!!, shades.moonSoft, Type.small.copy(textDecoration = TextDecoration.LineThrough))
-                DayState.NONE -> if (first != null) Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = shades.offDim)
-                DayState.DONE -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = shades.offDim)
+                DayState.NONE -> if (first != null) Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = shades.moonSoft)
+                DayState.DONE -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = shades.moonSoft)
             }
         }
     }
 }
 
+/** Like the widget with the switch, for only one of the sets. */
 @Composable
 private fun SetCard(set: AlarmSet, on: Boolean, words: Wording, now: Instant, onSwitch: (Boolean) -> Unit, onClick: () -> Unit) {
     val ringing = set.slots().filter { it.rings }
-    val steps = ringing.map { Step(it.loudness, if (on) Step.State.RINGS else Step.State.OFF) }
     val times = if (ringing.isEmpty()) "No times left" else words.range(ringing.first().minute, ringing.last().minute)
-    Card {
-        Staircase(steps, shades.control.copy(alpha = 0.55f), Modifier.matchParentSize(), reach = 0.6f)
-        Row(
-            Modifier.clickable(onClickLabel = "Change", onClick = onClick).padding(start = 20.dp, top = 18.dp, end = 16.dp, bottom = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                if (set.name.isNotBlank()) Text(set.name, color = shades.moonSoft, style = Type.small)
-                Text(times, color = if (on) shades.moon else shades.moonSoft, style = Type.heading)
-                val gap = if (ringing.size > 1) ", ${words.gap(set.every)}" else ""
-                Text("${words.days(set, now)}$gap", color = shades.moonSoft, style = Type.small)
-            }
-            LampSwitch(on, onSwitch, set.name.ifBlank { times })
+    val palette = shades.palette
+    val light by rememberLight(on)
+    val strength = if (on) 1f else 0.72f
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).strip(palette) { light }.border(1.dp, shades.edge, RoundedCornerShape(28.dp))
+            .clickable(onClickLabel = "Change", onClick = onClick).padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            val soft = Color.White.copy(alpha = 0.78f * strength)
+            if (set.name.isNotBlank()) Text(set.name, color = soft, style = Type.small)
+            Text(times, color = Color.White.copy(alpha = strength), style = Type.heading)
+            val gap = if (ringing.size > 1) ", ${words.gap(set.every)}" else ""
+            Text("${words.days(set, now)}$gap", color = soft, style = Type.small)
         }
+        LampSwitch(on, onSwitch, set.name.ifBlank { times })
     }
+}
+
+/** The sky of that widget, with the sun where the knob of the switch is. */
+private fun Modifier.strip(palette: Palette, light: () -> Float) = drawWithCache {
+    val (w, h) = size.width to size.height
+    val sky = Sky(w, h, density, x = w - 43 * density, rim = 0.82f * h, planet = 760 * density, reach = 150 * density)
+    onDrawBehind { paper { sky(sky, palette, light()) } }
 }
 
 /** Everything stays off up to the day picked here, and that day's alarms ring again. */

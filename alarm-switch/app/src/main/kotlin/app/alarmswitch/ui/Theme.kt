@@ -19,23 +19,21 @@ import androidx.compose.ui.unit.sp
 import app.alarmswitch.R
 import app.alarmswitch.core.Palette
 
-/** The palette as Compose colours. "Lit" is on, "off" is off. */
+/** The [palette] as Compose colours. */
 @Immutable
-data class Shades(private val palette: Palette) {
+data class Shades(internal val palette: Palette) {
+    /** What stands out: the picked one of several, and the button that matters. */
     val lit = Color(palette.lit)
-    val litStep = Color(palette.litStep)
     val ink = Color(palette.ink)
-    val inkSoft = Color(palette.inkSoft)
-    val off = Color(palette.off)
-    val offStep = Color(palette.offStep)
-    val offTrack = Color(palette.offTrack)
-    val offDim = Color(palette.offDim)
     val night = Color(palette.night)
     val card = Color(palette.card)
     val control = Color(palette.control)
     val moon = Color(palette.moon)
     val moonSoft = Color(palette.moonSoft)
     val dusk = Color(palette.dusk)
+
+    /** The thin line around things, as around the widgets. */
+    val edge = Color.White.copy(alpha = 0.08f)
 }
 
 val LocalShades = staticCompositionLocalOf<Shades> { error("Wrap this in SwitchTheme") }
@@ -54,15 +52,12 @@ private fun flex(weight: Int, opticalSize: Float) = Font(
 )
 
 private val Reading = FontFamily(flex(450, 18f), flex(560, 18f), flex(650, 18f))
-private val Display = FontFamily(flex(700, 144f))
+private val Display = FontFamily(flex(500, 144f))
 
 /** Text sizes used on every screen. */
 object Type {
-    /** Clock times large enough to read without glasses. Digits share one width so nothing jumps. */
-    val clock = TextStyle(
-        fontFamily = Display, fontWeight = FontWeight(700), letterSpacing = (-0.035).em, lineHeight = 0.95.em,
-        fontFeatureSettings = "tnum",
-    )
+    /** Clock times large enough to read without glasses. */
+    val clock = TextStyle(fontFamily = Display, fontWeight = FontWeight(500), letterSpacing = (-0.04).em, lineHeight = 0.95.em)
     val title = TextStyle(fontFamily = Reading, fontWeight = FontWeight(650), fontSize = 28.sp, lineHeight = 34.sp)
     val heading = TextStyle(fontFamily = Reading, fontWeight = FontWeight(650), fontSize = 20.sp, lineHeight = 26.sp)
     val strong = TextStyle(fontFamily = Reading, fontWeight = FontWeight(560), fontSize = 17.sp, lineHeight = 23.sp)
@@ -98,7 +93,7 @@ fun SwitchTheme(shades: Shades, content: @Composable () -> Unit) {
         surfaceContainerHigh = shades.card,
         surfaceContainerHighest = shades.control,
         outline = shades.moonSoft,
-        outlineVariant = shades.offTrack,
+        outlineVariant = shades.control,
     )
     CompositionLocalProvider(LocalShades provides shades) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)

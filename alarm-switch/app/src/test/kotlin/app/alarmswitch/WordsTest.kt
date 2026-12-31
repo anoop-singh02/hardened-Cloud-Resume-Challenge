@@ -23,11 +23,17 @@ import app.alarmswitch.core.scene
 import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.widget.Kind
+import app.alarmswitch.widget.SwitchDrawing
+import java.time.Clock
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,6 +45,18 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w427dp-h952dp-xxhdpi")
 class WordsTest {
     private val context get() = RuntimeEnvironment.getApplication()
+
+    /** Times and dates get no longer than late on a Wednesday in September. */
+    @Before
+    fun stopTheClock() {
+        val late = LocalDateTime.of(2026, 9, 23, 22, 44).atZone(ZoneId.systemDefault())
+        Time.clock = Clock.fixed(late.toInstant(), late.zone)
+    }
+
+    @After
+    fun letItRun() {
+        Time.clock = Clock.systemUTC()
+    }
 
     @Test
     fun `every word fits`() = look(1f, use24h = false)
@@ -54,7 +72,7 @@ class WordsTest {
 
     private fun look(letters: Float, use24h: Boolean) {
         RuntimeEnvironment.setFontScale(letters)
-        val scenes = listOf(6 * 60 to 9 * 60, 10 * 60 to 12 * 60 + 55, 23 * 60 + 30 to 30).flatMap { (from, to) -> scenes(from, to, use24h) }.distinct()
+        val scenes = SPANS.flatMap { (from, to) -> scenes(from, to, use24h) }.distinct()
         assertTrue(scenes.size > 20)
         val wrong = sortedMapOf<String, MutableList<String>>()
         for ((kind, sizes) in SIZES) for ((i, size) in sizes.withIndex()) {
@@ -74,6 +92,30 @@ class WordsTest {
             if (i % 10 == 0) System.gc()
         }
         assertEquals("", wrong.entries.joinToString("\n") { (what, where) -> "$what at ${where.distinct()}" })
+    }
+
+    /** Next to a word it would look like a full stop, and at the edge of a switch like a bump. */
+    @Test
+    fun `no star is near the words or the switch`() {
+        val off = SPANS.flatMap { (from, to) -> scenes(from, to, use24h = false) }.distinct().filter { !it.face.on && it.ringing == null }
+        var stars = 0
+        val near = sortedMapOf<String, MutableList<String>>()
+        for ((kind, sizes) in SIZES) for ((i, size) in sizes.withIndex()) {
+            for (scene in off) {
+                val drawing = kind.drawing(context, scene, PALETTE) as? SwitchDrawing ?: continue
+                val host = FrameLayout(context).apply { addView(drawing.draw(size).views.apply(context, this)) }
+                host.layOut(size)
+                val sky = drawing.sky(size).stars
+                stars += sky.size
+                for ((name, place) in host.things()) {
+                    place.inset(-4f, -4f)
+                    if (sky.any { place.contains(it.x, it.y) }) near.getOrPut("$kind: $name") { mutableListOf() } += "$size"
+                }
+            }
+            if (i % 10 == 0) System.gc()
+        }
+        assertTrue(off.size > 5 && stars > 500 * off.size, "There are only $stars for ${off.size}")
+        assertEquals("", near.entries.joinToString("\n") { (what, where) -> "$what at ${where.distinct()}" })
     }
 
     /** All that a widget may have to say about alarms at these times. */
@@ -114,22 +156,26 @@ class WordsTest {
             val place = host.place(text.words(), text)
             generateSequence(text as View) { view -> (view.parent as? View)?.takeIf { view !== host } }.forEach { around ->
                 val room = host.place(around)
+                if (around is ViewGroup && around.clipToPadding) {
+                    room.set(room.left + around.paddingLeft, room.top + around.paddingTop, room.right - around.paddingRight, room.bottom - around.paddingBottom)
+                }
                 room.inset(-1.5f, -1.5f)
                 if (!room.contains(place)) add("'${text.text}' does not fit into ${around.name}")
             }
         }
-        val things = texts.map { it.name to if (it.background == null) host.place(it.words(), it) else host.place(it) } +
-            host.shown<Switch>().map { it.name to host.place(it) }
+        val things = host.things()
         for ((i, a) in things.withIndex()) for (b in things.drop(i + 1)) {
             if (RectF(a.second).intersect(RectF(b.second).apply { inset(1.5f, 1.5f) })) add("${a.first} and ${b.first} lie on top of each other")
         }
     }
 
+    /** Every text and switch, with its name and place. */
+    private fun ViewGroup.things(): List<Pair<String, RectF>> = shown<TextView>().filter { it is Switch || it.text.isNotEmpty() }
+        .map { it.name to if (it is Switch || it.background != null) place(it) else place(it.ink(), it) }
+
     private inline fun <reified T : View> ViewGroup.shown(): List<T> = descendants.filterIsInstance<T>().filter { it.isShownIn(this) }.toList()
 
     private val View.name get() = if (id == View.NO_ID) "what is around it" else resources.getResourceEntryName(id)
-
-    private fun View.isShownIn(host: View): Boolean = this === host || visibility == View.VISIBLE && (parent as View).isShownIn(host)
 
     /** What the letters of a text take up. */
     private fun TextView.words(): RectF {
@@ -141,6 +187,15 @@ class WordsTest {
         )
     }
 
+    /** What is black where a text is. Digits, for example, do not reach below the line. */
+    private fun TextView.ink(): RectF {
+        val above = baseline - layout.getLineBaseline(0)
+        return (0 until layout.lineCount).map { line ->
+            val ink = Rect().also { paint.getTextBounds(layout.text, layout.getLineStart(line), layout.getLineEnd(line), it) }
+            RectF(ink).apply { offset(totalPaddingLeft + layout.getLineLeft(line), above + layout.getLineBaseline(line).toFloat()) }
+        }.reduce { all, line -> all.apply { union(line) } }
+    }
+
     private fun ViewGroup.place(view: View) = place(RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), view)
 
     private fun ViewGroup.place(part: RectF, view: View): RectF {
@@ -149,12 +204,17 @@ class WordsTest {
     }
 
     private companion object {
-        val PALETTE = Palette.of(Colour.MINT, emptyList())
+        val PALETTE = Palette.of(Colour.SUNRISE, emptyList())
+
+        /** First and last alarms, among them the shortest and the longest times. */
+        val SPANS = listOf(6 * 60 to 9 * 60, 10 * 60 to 12 * 60 + 55, 23 * 60 + 30 to 30)
 
         /** From one cell to a whole page, and on both sides of where the widgets take another form. */
         val SIZES = mapOf(
-            Kind.SWITCH to grid(listOf(48, 109, 110, 160, 239, 240, 299, 300, 400), listOf(48, 54, 55, 79, 80, 139, 140, 149, 150, 191, 192)),
-            Kind.SUN to grid(listOf(48, 80, 119, 120, 172, 260), listOf(48, 80, 119, 125, 180, 390)),
+            Kind.SWITCH to grid(listOf(48, 109, 110, 160, 239, 240, 299, 300, 400), listOf(48, 54, 55, 79, 80, 139, 140, 149, 150, 185, 186, 199, 200)),
+            // All others that show a switch differ from it only in how large they usually are, except for the time of day.
+            Kind.CLOCK to grid(listOf(239, 240, 299, 300, 400), listOf(149, 150, 169, 170, 204, 300)),
+            Kind.DIAL to grid(listOf(48, 80, 119, 120, 172, 260), listOf(48, 80, 119, 125, 180, 390)),
             Kind.WEEK to grid(listOf(56, 110, 180, 294, 330, 400), listOf(48, 64, 65, 200)),
         )
 

@@ -1,40 +1,27 @@
-<!-- One column: the whole thing is the switch. -->
+<!-- One column: the whole thing is the switch. Its picture has a sun or a moon in it. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_plate"
-    android:clipToOutline="true"
+    style="@style/WidgetPlate"
     android:theme="@style/Theme.AlarmSwitch.Widget">
 
     <ImageView
-        android:id="@+id/stairs"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:scaleType="fitXY" />
+        android:id="@+id/picture"
+        style="@style/WidgetPicture" />
 
+    <!-- The code puts it below the horizon. -->
     <LinearLayout
+        android:id="@+id/words"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
-        android:orientation="vertical">
-
-        <ImageView
-            android:id="@+id/icon"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:importantForAccessibility="no" />
+        android:paddingHorizontal="4dp">
 
         <TextView
             android:id="@+id/headline"
-            style="@style/WidgetText.Headline"
+            style="@style/WidgetText.Strong"
             android:layout_width="match_parent"
             android:layout_height="20dp"
-            android:layout_marginHorizontal="4dp"
-            android:autoSizeMaxTextSize="15sp"
-            android:autoSizeMinTextSize="6dp"
-            android:autoSizeTextType="uniform"
-            android:gravity="center" />
+            android:gravity="center"
+            android:autoSizeMaxTextSize="15sp" />
     </LinearLayout>
 </FrameLayout>

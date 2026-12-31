@@ -6,11 +6,18 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.os.Build.VERSION_CODES.BAKLAVA
 import android.util.SizeF
+import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
+import androidx.core.graphics.applyCanvas
+import androidx.core.graphics.createBitmap
+import app.alarmswitch.Picture
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Scene
 import java.time.Instant
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** What one kind of widget makes of a [scene]. */
 internal abstract class WidgetDrawing(protected val context: Context, val scene: Scene, val palette: Palette) {
@@ -21,7 +28,7 @@ internal abstract class WidgetDrawing(protected val context: Context, val scene:
     abstract fun draw(size: SizeF): Sheet
 
     /** The same for a list of widgets, which does not say how much room there is. */
-    abstract fun preview(): RemoteViews
+    open fun preview(usual: SizeF): RemoteViews = draw(usual).views
 
     /** How it comes to look like this. [before] is the same kind of widget, as it looked until now. */
     @RequiresApi(BAKLAVA)
@@ -30,10 +37,26 @@ internal abstract class WidgetDrawing(protected val context: Context, val scene:
     protected fun sheet(layout: Int, fill: Sheet.() -> Unit): Sheet =
         Sheet(RemoteViews(context.packageName, layout)).apply(fill)
 
+    protected val dp = context.resources.displayMetrics.density
     private val pictures = mutableMapOf<Any, Bitmap>()
 
-    /** A picture that is made only once. A widget may use it several times, but Android limits how much memory all of them take. */
-    protected fun once(what: Any, make: () -> Bitmap): Bitmap = pictures.getOrPut(what, make)
+    /** A picture this large, in dp. It is made only once: a widget may use it several times, but Android limits how much memory they take. */
+    protected fun picture(what: Any, width: Float, height: Float, draw: Picture.() -> Unit): Bitmap = pictures.getOrPut(what) {
+        val (w, h) = width * dp to height * dp
+        val scale = min(1f, sqrt(MOST_PIXELS / (w * h)))
+        createBitmap((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1)).apply {
+            density = context.resources.displayMetrics.densityDpi
+            applyCanvas {
+                scale(scale, scale)
+                Picture(this).draw()
+            }
+        }
+    }
+
+    private companion object {
+        /** The pictures of a widget must not take more memory than one and a half screens. There may be one for each way to hold the phone. */
+        const val MOST_PIXELS = 1_000_000f
+    }
 }
 
 /** A layout of a widget, to be filled in. It remembers what a tap does, because a film has to do the same. */
@@ -63,18 +86,14 @@ internal class Sheet(val views: RemoteViews) {
         views.setTextColor(id, colour)
     }
 
-    /** Colours what is behind a view. */
-    fun ground(id: Int, colour: Int) = colours(id, "setBackgroundTintList", colour)
-
-    fun icon(id: Int, drawing: Int, colour: Int) {
-        views.setImageViewResource(id, drawing)
-        colours(id, "setImageTintList", colour)
+    /** A button with a word on it, unless there is nothing to say. */
+    fun pill(id: Int, text: String?, colour: Int, ground: Int, does: PendingIntent) {
+        show(id, text != null)
+        if (text == null) return
+        write(id, text, colour)
+        views.setColorStateList(id, "setBackgroundTintList", ColorStateList.valueOf(ground))
+        button(id, does)
     }
 
-    /** A colour, or one for each state of a switch: [on] and [off]. */
-    fun colours(id: Int, what: String, on: Int, off: Int = on) = views.setColorStateList(
-        id, what,
-        if (on == off) ColorStateList.valueOf(on)
-        else ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off)),
-    )
+    fun show(id: Int, visible: Boolean) = views.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
 }

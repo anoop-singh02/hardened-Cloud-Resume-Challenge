@@ -11,6 +11,7 @@ import app.alarmswitch.core.Book
 import app.alarmswitch.core.Occurrence
 import app.alarmswitch.core.Stretch
 import app.alarmswitch.core.Where
+import app.alarmswitch.core.asks
 import app.alarmswitch.core.face
 import app.alarmswitch.core.look
 import app.alarmswitch.ring.RingActivity
@@ -56,8 +57,9 @@ internal object Notices {
         val screen = PendingIntent.getActivity(
             context, 0, Intent(context, RingActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
+        val asks = alarm != null && rest != null && Alarms.of(context).book.value.asks(alarm)
         return build(context, RINGING) {
-            setContentTitle(if (alarm == null) "Alarm" else "${words.clock(alarm.at)} alarm")
+            setContentTitle(if (alarm == null) "Alarm" else if (asks) "Are you up?" else "${words.clock(alarm.at)} alarm")
             setContentText(rest?.let { "Next one at ${words.clock(it.first.at)}, ${it.count} left" })
             setCategory(Notification.CATEGORY_ALARM)
             setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -68,7 +70,7 @@ internal object Notices {
                 setFullScreenIntent(screen, true)
                 // Swiping it away has to mean something, and the sound must not carry on without it.
                 setDeleteIntent(tap(context, TapReceiver.STOP, Where.NOTIFICATION))
-                addAction(action(context, "Stop", TapReceiver.STOP))
+                addAction(action(context, if (asks) "Not yet" else "Stop", TapReceiver.STOP))
                 if (rest != null) addAction(imUp(context))
             }
         }
@@ -87,18 +89,23 @@ internal object Notices {
         setOnlyAlertOnce(true)
     }
 
-    /** One alarm was stopped and more are coming: says when, and offers to switch them off. */
+    /** One alarm was stopped and more are coming: says when, and has a button for whoever is up. */
     fun between(context: Context, rest: Stretch) {
         val words = context.wording()
         val next = rest.first.at
-        val text = if (rest.count == 1) "It is the last one" else "${rest.count} left until ${words.clock(rest.last.at)}"
+        val asks = Alarms.of(context).book.value.asks(rest.first)
+        val text = when {
+            rest.count == 1 -> "It is the last one"
+            asks -> "It asks if you're really up"
+            else -> "${rest.count} left until ${words.clock(rest.last.at)}"
+        }
         post(context, BETWEEN_ID, BETWEEN) {
             setContentTitle("Next alarm at ${words.clock(next)}")
             setContentText(text)
             setVisibility(Notification.VISIBILITY_PUBLIC)
             setShowWhen(false)
             setTimeoutAfter(Duration.between(Time.now(), next).toMillis().coerceAtLeast(1))
-            addAction(imUp(context))
+            if (!asks) addAction(imUp(context))
         }
     }
 
@@ -107,7 +114,7 @@ internal object Notices {
         if (context.notifications.activeNotifications.any { it.id == BETWEEN_ID }) between(context, rest)
     }
 
-    /** Asks before it does anything: on the lock screen, this button is easily touched by accident. */
+    /** On the lock screen, this button is easily touched by accident. All that leads to is ten quiet minutes. */
     private fun imUp(context: Context) = action(context, "I'm up", RingActivity.ask(context, Where.NOTIFICATION))
 
     fun clearBetween(context: Context) = context.notifications.cancel(BETWEEN_ID)

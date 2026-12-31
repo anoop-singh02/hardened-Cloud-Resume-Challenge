@@ -7,7 +7,7 @@ import java.time.ZoneId
 
 /** Turns off the alarms the switch is showing, for as long as the settings say. */
 fun Book.switchOff(now: Instant, zone: ZoneId): Book {
-    val look = look(now, zone)
+    val look = loud(now).look(now, zone)
     val left = look.left
     if (!look.on || left == null) return this
     return when (settings.offMeans) {
@@ -20,7 +20,7 @@ fun Book.switchOff(now: Instant, zone: ZoneId): Book {
 fun Book.switchOn(now: Instant, zone: ZoneId): Book {
     val anyAhead = calendar(now, zone).any()
     val ready = if (anyAhead) this else copy(sets = sets.map { it.copy(enabled = true).armed(now, zone) })
-    val open = ready.copy(pause = null)
+    val open = ready.loud(now).copy(pause = null)
     val next = open.calendar(now, zone).firstOrNull() ?: return open
     val runs = open.stretchAround(next, zone).after(now)?.runs.orEmpty()
     return open.copy(skips = open.skips.filterNot { it.run in runs })
@@ -28,24 +28,50 @@ fun Book.switchOn(now: Instant, zone: ZoneId): Book {
 
 /** Everything off until [backOn] or, when null, until it is switched on by hand. */
 fun Book.pauseUntil(backOn: LocalDate?, now: Instant): Book =
-    copy(pause = Pause(now.toEpochMilli(), backOn), again = null)
+    loud(now).copy(pause = Pause(now.toEpochMilli(), backOn), again = null)
 
 /** Changes a switch-off that covers only the next stretch into one that lasts. */
 fun Book.keepOff(now: Instant): Book = pauseUntil(null, now)
 
-/** "I'm up": cancels what is left of the stretch [current] belongs to, and nothing after it. */
-fun Book.finish(current: Occurrence, zone: ZoneId, now: Instant): Book {
-    val rest = restAfter(current, zone)?.after(minOf(now, current.at)) ?: return copy(again = null)
-    return skip(rest.runs, now)
+/**
+ * "I'm up". It is quiet for ten minutes, and the next alarm after that asks again. All the others stay on meanwhile,
+ * so if nobody answers, or anything goes wrong, they ring.
+ */
+fun Book.up(now: Instant, zone: ZoneId): Book {
+    // Saying it again before anybody has asked does not make it any more certain.
+    if (asksAt(now) != null) return this
+    val asks = wouldAsk(now, zone) ?: return this
+    return copy(up = Up(now.toEpochMilli(), asks.toEpochMilli()))
 }
 
 /**
- * "I'm up", pressed while this morning's alarms are going on. It only ever reaches alarms in a
- * stretch that has already started, so it can never cancel tomorrow by mistake.
+ * The same with all alarms that are only quiet for the moment, for whatever changes them. It stays known that
+ * they were quiet until [now], or the record would say that they failed to ring.
+ */
+private fun Book.loud(now: Instant): Book =
+    if (asksAt(now) == null) this else copy(up = up!!.copy(untilMillis = now.toEpochMilli(), asks = false))
+
+/** Cancels what is left of the stretch [current] belongs to, and nothing after it. */
+fun Book.finish(current: Occurrence, zone: ZoneId, now: Instant): Book {
+    val loud = loud(now)
+    val rest = loud.restAfter(current, zone)?.after(minOf(now, current.at)) ?: return loud.copy(again = null)
+    return loud.skip(rest.runs, now)
+}
+
+/**
+ * Whoever said "I'm up" really is. It only ever reaches alarms in a stretch that has already started,
+ * so it can never cancel tomorrow by mistake.
  */
 fun Book.finish(now: Instant, zone: ZoneId): Book {
-    val latest = look(now, zone).stretch?.alarms?.lastOrNull { it.at <= now } ?: return copy(again = null)
+    val latest = look(now, zone).stretch?.alarms?.lastOrNull { it.at <= now } ?: return loud(now).copy(again = null)
     return finish(latest, zone, now)
+}
+
+/** Switches off a morning that is under way or begins soon. For when somebody was asked. It leaves all others alone. */
+fun Book.end(now: Instant, zone: ZoneId): Book = when {
+    underWay(now, zone) != null -> finish(now, zone)
+    soon(now, zone) != null -> switchOff(now, zone)
+    else -> this
 }
 
 /**
@@ -53,10 +79,11 @@ fun Book.finish(now: Instant, zone: ZoneId): Book {
  * after this. The last one stays where it is, unless it would end up before the first.
  */
 fun Book.startAt(at: Instant, now: Instant, zone: ZoneId): Book {
-    val runs = look(now, zone).left?.runs ?: return this
+    val loud = loud(now)
+    val runs = loud.look(now, zone).left?.runs ?: return this
     fun usual(run: RunKey) = momentOf(run.date, set(run.setId)!!.start, zone)
     val earliest = runs.minBy(::usual)
-    return runs.fold(this) { book, run -> book.start(run, if (run == earliest) at else maxOf(at, usual(run)), now, zone) }
+    return runs.fold(loud) { book, run -> book.start(run, if (run == earliest) at else maxOf(at, usual(run)), now, zone) }
 }
 
 private fun Book.start(run: RunKey, at: Instant, now: Instant, zone: ZoneId): Book {
@@ -115,7 +142,7 @@ private fun Book.skip(runs: Collection<RunKey>, now: Instant): Book {
     val known = skips.mapTo(HashSet()) { it.run }
     return copy(
         skips = skips + runs.filterNot { it in known }.map { Skip(it, now.toEpochMilli()) },
-        again = null,
+        again = again?.takeUnless { it.run in runs },
     )
 }
 
@@ -126,17 +153,18 @@ private fun Book.skip(runs: Collection<RunKey>, now: Instant): Book {
 fun Book.toggleDay(date: LocalDate, now: Instant, zone: ZoneId): Book {
     val alarms = alarmsOn(date, zone).filter { it.at > now }
     val runs = alarms.mapTo(LinkedHashSet()) { it.run }
+    val book = if (alarms.any { up?.quiets(it.at) == true }) loud(now) else this
     return when (day(date, now, zone).state) {
         DayState.DONE -> this
         DayState.NONE -> {
             val first = day(date, now, zone).first ?: return this
             backBy(date).copy(extras = extras + first.run)
         }
-        DayState.OFF -> backBy(date).copy(skips = skips.filterNot { it.run in runs })
+        DayState.OFF -> book.backBy(date).copy(skips = skips.filterNot { it.run in runs })
         DayState.RINGS -> {
-            val ringing = alarms.filterNot(::isOff).mapTo(LinkedHashSet()) { it.run }
+            val ringing = alarms.filterNot(book::isOff).mapTo(LinkedHashSet()) { it.run }
             val added = ringing.filterTo(HashSet()) { set(it.setId)?.startsOn(date) == false }
-            copy(extras = extras - added).skip(ringing - added, now)
+            book.copy(extras = extras - added, again = book.again?.takeUnless { it.run in added }).skip(ringing - added, now)
         }
     }
 }
@@ -224,5 +252,15 @@ fun Book.tidied(now: Instant, zone: ZoneId): Book {
         extras = extras.filterTo(LinkedHashSet()) { it.date >= oldest && it.setId in ids },
         pause = pause?.takeUnless { it.backOn != null && it.backOn < today },
         again = again?.takeUnless { it.atMillis < now.minus(Duration.ofMinutes(15)).toEpochMilli() },
-    )
+        // The clock may have been set back since.
+        up = up?.takeIf { it.until > now.minus(Duration.ofHours(1)) && it.sinceMillis <= now.plus(EARLY).toEpochMilli() },
+    ).loudUnlessAsked(now, zone)
+}
+
+/** It must not be quiet unless an alarm is still set that will ask. */
+private fun Book.loudUnlessAsked(now: Instant, zone: ZoneId): Book {
+    val asks = asksAt(now) ?: return this
+    // The alarm that somebody was up for may have come a little early.
+    val since = maxOf(now, Instant.ofEpochMilli(up!!.sinceMillis))
+    return if (ringing(since, zone).firstOrNull()?.at == asks) this else loud(now)
 }

@@ -35,6 +35,9 @@ data class Event(
     enum class What {
         RANG, STOPPED, UNANSWERED, SWITCHED_OFF, SWITCHED_ON, CHANGED, SILENT, RESTARTED, UPDATED,
 
+        /** "I'm up". The alarm at [first] asks whether that is true. */
+        UP,
+
         /** The app crashed, was stopped from outside, or could not do something but went on. */
         CRASHED, ENDED, FAILED,
     }
@@ -96,7 +99,7 @@ private fun Book.wasOn(alarm: Occurrence): Boolean {
     val at = alarm.at.toEpochMilli()
     return alarm.again ||
         (pause == null || !pause.covers(alarm.date) || pause.sinceMillis > at) &&
-        skips.none { it.run == alarm.run && it.sinceMillis <= at }
+        skips.none { it.run == alarm.run && it.sinceMillis <= at } && up?.quiets(alarm.at) != true
 }
 
 /** What turning this book into [after] did to the alarms ahead, or null if they ring as before. */
@@ -110,6 +113,7 @@ fun Book.difference(after: Book, now: Instant, zone: ZoneId, where: Where?): Eve
     val at = now.toEpochMilli()
     return when {
         after.sets.map(AlarmSet::times) != sets.map(AlarmSet::times) -> Event(at, Event.What.CHANGED, where = where)
+        after.asksAt(now) != null && after.up != up -> Event(at, Event.What.UP, after.up!!.untilMillis, count = 1, where = where)
         after.pause != null && after.pause != pause -> after.pause.event(zone, where)
         pause != null && after.pause == null && back.isNotEmpty() -> Event(at, Event.What.SWITCHED_ON, where = where)
         gone.isNotEmpty() && back.isNotEmpty() -> Event.of(now, Event.What.CHANGED, back, where)
@@ -197,6 +201,7 @@ private fun Wording.sentence(event: Event): String = when (event.what) {
     Event.What.SWITCHED_ON -> "${amount(event)} switched on${place(event)}${which(event)}"
     Event.What.SILENT -> "${amount(event)} did not ring${which(event)}"
     Event.What.CHANGED -> "Alarm times changed${place(event)}${which(event)}"
+    Event.What.UP -> "\"I'm up\"${place(event)}, quiet until ${clock(event.from)}"
     Event.What.RESTARTED -> "The phone restarted"
     Event.What.UPDATED -> "The app updated itself"
     Event.What.CRASHED -> "The app crashed"

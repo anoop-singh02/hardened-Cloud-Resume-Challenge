@@ -7,36 +7,54 @@
     </style>
 
     <!-- The phone's own theme, so the widget's text is set in the phone's own font. -->
-    <style name="Theme.AlarmSwitch.Widget" parent="@android:style/Theme.DeviceDefault.DayNight" />
+    <style name="Theme.AlarmSwitch.Widget" parent="@android:style/Theme.DeviceDefault" />
 
+    <!-- The whole of a widget. Its picture covers it, and a thin line sets it off from a dark wallpaper. -->
+    <style name="WidgetPlate">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@drawable/widget_plate</item>
+        <item name="android:clipToOutline">true</item>
+        <item name="android:foreground">@drawable/widget_edge</item>
+    </style>
+    <!-- Fills a view with a picture that is drawn by the code. -->
+    <style name="WidgetPicture">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:scaleType">fitXY</item>
+    </style>
+    <!-- Only shows how things are. The view around it catches the taps. -->
+    <style name="WidgetSwitch" parent="WidgetPicture">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:scaleType">center</item>
+    </style>
+
+    <!-- Words as large as the view allows, up to a size of its own. -->
     <style name="WidgetText">
+        <item name="android:autoSizeMinTextSize">6dp</item>
+        <item name="android:autoSizeStepGranularity">0.5sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
         <item name="android:ellipsize">end</item>
+        <item name="android:gravity">center_vertical</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:maxLines">1</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textFontWeight">450</item>
     </style>
-    <style name="WidgetText.Headline">
-        <item name="android:textColor">@color/ink</item>
-        <item name="android:textFontWeight">650</item>
+    <style name="WidgetText.Strong">
+        <item name="android:textFontWeight">560</item>
     </style>
-    <style name="WidgetText.Detail">
-        <item name="android:textColor">@color/ink_soft</item>
+    <style name="WidgetText.Time">
+        <item name="android:autoSizeMinTextSize">16dp</item>
+        <item name="android:letterSpacing">-0.035</item>
         <item name="android:textFontWeight">500</item>
     </style>
-    <style name="WidgetText.Button">
+    <style name="WidgetText.Button" parent="WidgetText.Strong">
         <item name="android:background">@drawable/pill</item>
         <item name="android:gravity">center</item>
-        <item name="android:paddingStart">18dp</item>
-        <item name="android:paddingEnd">18dp</item>
-        <item name="android:textFontWeight">600</item>
-        <item name="android:textSize">15sp</item>
-    </style>
-
-    <!-- Only shows how things are. The view around it catches the taps. -->
-    <style name="WidgetSwitch">
-        <item name="android:background">@null</item>
-        <item name="android:clickable">false</item>
-        <item name="android:focusable">false</item>
-        <item name="android:importantForAccessibility">no</item>
-        <item name="android:saveEnabled">false</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
     </style>
 </resources>

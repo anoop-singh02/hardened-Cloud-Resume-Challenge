@@ -9,22 +9,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Outline
-import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.Rect
-import android.graphics.RectF
 import android.media.AudioManager
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.SizeF
-import android.view.ViewGroup
+import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.core.graphics.createBitmap
 import app.alarmswitch.core.AlarmSet
 import app.alarmswitch.core.Book
 import app.alarmswitch.core.Occurrence
@@ -61,17 +53,8 @@ val MORNING = AlarmSet(id = 0, start = 6 * 60, end = 8 * 60, every = 5, days = W
 fun june(day: Int, hour: Int, minute: Int = 0, second: Int = 0): Instant =
     LocalDateTime.of(2026, 6, day, hour, minute, second).atZone(NEW_YORK).toInstant()
 
-/** What somebody would see of a widget in this view. Android cuts off round corners only when it draws on a screen. */
-fun ViewGroup.picture(): Bitmap = createBitmap(width, height).also { picture ->
-    val canvas = Canvas(picture)
-    draw(canvas)
-    getChildAt(0)?.takeIf { it.clipToOutline }?.let { widget ->
-        val outline = Outline().also { widget.outlineProvider.getOutline(widget, it) }
-        val box = Rect().also(outline::getRect)
-        canvas.clipOutPath(Path().apply { addRoundRect(RectF(box), outline.radius, outline.radius, Path.Direction.CW) })
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-    }
-}
+/** Whether it can be seen in a [host] that is on no screen itself. */
+fun View.isShownIn(host: View): Boolean = this === host || visibility == View.VISIBLE && (parent as View).isShownIn(host)
 
 /** How many pixels in a thousand look different. */
 fun difference(a: Bitmap, b: Bitmap): Float {
@@ -102,6 +85,7 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.running = { running }
         forget(RingService::class.java, "stoppedAt", Instant.MIN)
         PhoneWidgets.broken = false
+        PhoneWidgets.wanted = true
         PhoneWidgets.shows = { _, _ -> }
         PhoneFilms.reset()
         PhoneAudio.listens = { service?.let { !shadowOf(it.get()).isForegroundStopped } == true }
@@ -113,6 +97,8 @@ class Night(private val start: Instant) : ExternalResource() {
         Time.clock = Clock.systemUTC()
         // Each test starts the app once more, and only the last one should notice a crash.
         Thread.setDefaultUncaughtExceptionHandler(null)
+        // Java does not know how large the pictures are that a test has drawn, so it is in no hurry to throw them away.
+        if (++nights % 5 == 0) System.gc()
     }
 
     /** The app keeps one copy of each for as long as it runs. This is a fresh start, as every test gets. */
@@ -137,12 +123,12 @@ class Night(private val start: Instant) : ExternalResource() {
     fun rings(): List<Instant> = clock.scheduledAlarms.filter { it.alarmClockInfo != null }
         .map { Instant.ofEpochMilli(it.triggerAtMs) }.sorted()
 
-    /** Lets the next alarm Android holds go off, at its own time, and says when that was. */
+    /** Lets the next alarm Android holds go off, at its own time or a few seconds [early], and says when it was meant to. */
     @Suppress("DEPRECATION")
-    fun nextRing(): Instant {
+    fun nextRing(early: Long = 0): Instant {
         val alarm = clock.scheduledAlarms.filter { it.alarmClockInfo != null }.minBy { it.triggerAtMs }
         val time = Instant.ofEpochMilli(alarm.triggerAtMs)
-        at(time)
+        at(time.minusSeconds(early))
         app.getSystemService(AlarmManager::class.java).cancel(alarm.operation!!)
         alarm.operation!!.deliver()
         return time
@@ -276,5 +262,9 @@ class Night(private val start: Instant) : ExternalResource() {
         screen.setContentView(frame, FrameLayout.LayoutParams((size.width * density).roundToInt(), (size.height * density).roundToInt()))
         shadowOf(Looper.getMainLooper()).idle()
         return frame
+    }
+
+    private companion object {
+        var nights = 0
     }
 }

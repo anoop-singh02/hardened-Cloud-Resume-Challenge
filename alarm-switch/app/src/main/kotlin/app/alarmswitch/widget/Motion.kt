@@ -17,6 +17,8 @@ import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcPath
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcProfileFlags
+import androidx.compose.remote.creation.dsl.RcStrokeCap
+import androidx.compose.remote.creation.dsl.RcTileMode
 import androidx.compose.remote.creation.dsl.RcTimeAttr
 import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.clamp
@@ -25,7 +27,12 @@ import androidx.compose.remote.creation.dsl.max
 import androidx.compose.remote.creation.dsl.min
 import androidx.compose.remote.creation.dsl.minus
 import androidx.compose.remote.creation.dsl.plus
+import androidx.compose.remote.creation.dsl.times
 import androidx.compose.remote.creation.modifiers.RecordingModifier
+import app.alarmswitch.Ink
+import app.alarmswitch.Paper
+import app.alarmswitch.core.Palette
+import app.alarmswitch.core.faded
 import java.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
@@ -73,7 +80,7 @@ private const val OLD_NEWS_SECONDS = 30f
 /** Half a megabyte can be on its way to a home screen at once. With hundreds of alarms, all widgets together could be more. */
 private const val MOST_BYTES = 150_000
 
-internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: Float, since: Instant) {
+internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: Float, since: Instant) : Paper<RcFloat>() {
     val dp = end.dp
 
     // How large the widget is, and how much larger than the home screen has said. That can be less than nothing.
@@ -86,7 +93,10 @@ internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: 
     private val growth = max(max(width / end.width, height / end.height), 1f).flush()
 
     /** The shape of a widget. */
-    val plate: RcPath get() = with(canvas) { outline(Box(0f.rf, 0f.rf, width, height), end.round.rf) }
+    val plate: RcPath get() = outline(Box(0f.n, 0f.n, width, height), end.round.n)
+
+    /** The thin line around it. See widget_edge.xml. */
+    fun edge() = box(0f.n, 0f.n, width, height, Ink.Plain(Palette.WHITE.faded(0.08f)), round = end.round.n, line = dp)
 
     /** A box whose edges move with the size of the widget. */
     class Box(val left: RcFloat, val top: RcFloat, val right: RcFloat, val bottom: RcFloat) {
@@ -139,6 +149,8 @@ internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: 
         ifElse(hoursAgo * -3600f - OLD_NEWS_SECONDS, seconds.rf, running).flush()
     }
 
+    // What is worked out once does not have to be sent again.
+    private val scales = mutableMapOf<Triple<RcFloat, Float, Float>, RcFloat>()
     private val curves = mutableMapOf<Any, RcFloat>()
 
     /** From 0 to 1, evenly. */
@@ -204,33 +216,48 @@ internal class Film(val canvas: RcCanvasScope, private val end: Still, seconds: 
         }
     }
 
-    /** Paints over everything, however large that is. */
-    fun fill(colour: Int) {
-        colour(colour)
-        canvas.drawRect(-end.width, -end.height, 2 * end.width, 2 * end.height)
+    override val Float.n get() = with(canvas) { rf }
+    override fun RcFloat.scaled(by: Float, plus: Float) = scales.getOrPut(Triple(this, by, plus)) { (this * by + plus).flush() }
+
+    override fun box(left: RcFloat, top: RcFloat, right: RcFloat, bottom: RcFloat, ink: Ink<RcFloat>, strength: RcFloat?, round: RcFloat?, line: Float) {
+        use(ink, strength, line)
+        if (round == null && line == 0f) return canvas.drawRect(left, top, right, bottom)
+        val half = line / 2
+        val corner = ((round ?: 0f.n) - half).flush()
+        canvas.drawRoundRect(left + half, top + half, right - half, bottom - half, corner, corner)
     }
 
-    /** A box with round ends. */
-    fun pill(box: RectF) = canvas.drawRoundRect(box.left, box.top, box.right, box.bottom, box.height() / 2, box.height() / 2)
+    override fun circle(x: RcFloat, y: RcFloat, radius: RcFloat, ink: Ink<RcFloat>, strength: RcFloat?, line: Float) {
+        use(ink, strength, line)
+        canvas.drawCircle(x, y, radius)
+    }
 
-    fun pill(box: Box) = canvas.drawRoundRect(box.left, box.top, box.right, box.bottom, box.round, box.round)
+    override fun stroke(x1: RcFloat, y1: RcFloat, x2: RcFloat, y2: RcFloat, thick: Float, ink: Ink<RcFloat>, strength: RcFloat?) {
+        use(ink, strength, thick)
+        canvas.drawLine(x1, y1, x2, y2)
+    }
 
-    /** Only a line around it, on the inside. */
-    fun line(box: Box, thick: Float) = with(canvas) {
-        val half = thick / 2
-        val round = box.round - half
-        paint {
-            style(RcPaintStyle.Stroke)
-            strokeWidth(thick)
+    /** Draws an outline, all of it with the same colour. */
+    fun fill(path: Path, colour: Int, strength: RcFloat? = null) {
+        use(Ink.Plain(colour), strength)
+        canvas.drawPath(path(path))
+    }
+
+    private fun use(ink: Ink<RcFloat>, strength: RcFloat?, line: Float = 0f) = canvas.paint {
+        // A colour can be see-through to begin with. A gradient has that in itself.
+        val full = if (ink is Ink.Plain) (ink.colour ushr 24) / 255f else 1f
+        color(if (ink is Ink.Plain) ink.colour else Palette.WHITE)
+        alpha(strength?.scaled(full) ?: full.n)
+        when (ink) {
+            is Ink.Plain -> clearShader()
+            is Ink.Glow -> radialGradient(ink.x, ink.y, ink.radius, ink.fade.colours, ink.fade.places, RcTileMode.Clamp)
+            is Ink.Blend -> linearGradient(ink.x1, ink.y1, ink.x2, ink.y2, ink.fade.colours, ink.fade.places, RcTileMode.Clamp)
         }
-        drawRoundRect(box.left + half, box.top + half, box.right - half, box.bottom - half, round, round)
-        paint { style(RcPaintStyle.Fill) }
-    }
-
-    fun colour(colour: Int, strength: RcFloat? = null) = canvas.paint {
-        color(colour)
-        // A colour can be see-through to begin with.
-        if (strength != null) alpha(strength * ((colour ushr 24) / 255f))
+        style(if (line > 0) RcPaintStyle.Stroke else RcPaintStyle.Fill)
+        if (line > 0) {
+            strokeWidth(line)
+            strokeCap(RcStrokeCap.Round)
+        }
     }
 }
 

@@ -799,7 +799,7 @@ class PromisesTest {
         leftOut = List(nextInt(4)) { nextInt(MINUTES_PER_DAY) }.toSet(),
     )
 
-    private fun Random.tap(book: Book, now: Instant, zone: ZoneId): Book = when (nextInt(10)) {
+    private fun Random.tap(book: Book, now: Instant, zone: ZoneId): Book = when (nextInt(13)) {
         0 -> book.switchOff(now, zone)
         1 -> book.switchOn(now, zone)
         2 -> book.keepOff(now)
@@ -808,6 +808,7 @@ class PromisesTest {
         5 -> book.sets.randomOrNull(this)?.let { book.setEnabled(it.id, nextBoolean(), now, zone) } ?: book
         6 -> book.calendar(now, zone).firstOrNull()?.let { book.finish(it, zone, it.at) } ?: book
         7, 8 -> book.starts(now, zone, 6).randomOrNull(this)?.let { book.startAt(it, now, zone) } ?: book
+        9, 10, 11 -> book.up(now, zone)
         else -> book.copy(settings = book.settings.copy(offMeans = OffMeans.entries.random(this)))
     }
 
@@ -821,7 +822,10 @@ class PromisesTest {
             repeat(random.nextInt(1, 4)) { book = book.save(random.set(0), now, zone) }
             repeat(12) {
                 book = random.tap(book, now, zone).tidied(now, zone)
-                now = now.plusSeconds(random.nextLong(30L * 3600))
+                check(book, now, zone, "round $round, step $it, at once")
+                // Now and then into a morning, where most things happen.
+                now = if (random.nextInt(3) > 0) now.plusSeconds(random.nextLong(30L * 3600))
+                else book.ringing(now, zone).firstOrNull()?.at?.plusSeconds(random.nextLong(900)) ?: now.plusSeconds(60)
                 book = book.tidied(now, zone)
                 check(book, now, zone, "round $round, step $it")
             }
@@ -850,6 +854,22 @@ class PromisesTest {
             assertEquals(nextToRing?.at, look.backOn?.at, where)
         }
 
+        // It is never quiet for more than ten minutes, and only if the next alarm asks.
+        val quiet = book.calendar(now, zone).takeWhile { it.at < now + Duration.ofDays(2) }.filter { book.isOff(it) && !book.isOff(it.run) }.toList()
+        assertTrue(quiet.all { it.at < now + Duration.ofMinutes(10) }, where)
+        if (quiet.isNotEmpty()) assertEquals(book.asksAt(now), nextToRing?.at, where)
+        book.asksAt(now)?.let { asks ->
+            assertEquals(asks, nextToRing?.at, where)
+            assertTrue(book.asks(nextToRing!!), where)
+        }
+
+        // Before somebody is asked, nothing can end a morning. A yes ends it, and only that.
+        book.guarded(now, zone)?.let { rest ->
+            val ended = book.end(now, zone)
+            assertTrue(rest.runs.all(ended::isOff), "$where: end")
+            assertTrue(quiet.all { ended.isOff(it) }, "$where: end leaves something that was quiet")
+        }
+
         // The switch always does what it says.
         val on = book.switchOn(now, zone)
         if (on.calendar(now, zone).any()) assertTrue(on.look(now, zone).on, "$where: switchOn")
@@ -860,7 +880,9 @@ class PromisesTest {
         // Another start is the start, and only of what the switch shows.
         for (start in book.starts(now, zone, 6).shuffled(Random(now.epochSecond)).take(2)) {
             val moved = book.startAt(start, now, zone)
-            val shown = look.left!!.runs
+            // What was only quiet goes along.
+            val loud = book.copy(up = null)
+            val shown = loud.look(now, zone).left!!.runs
             assertTrue(start > now, where)
             val until = moved.ringing(now, zone).takeWhile { it.at <= start }.toList()
             assertTrue(until.none { it.run in shown && it.at < start }, "$where: starts at $start")
@@ -870,7 +892,7 @@ class PromisesTest {
             val next = moved.look(now, zone)
             assertTrue(next.on || next.left!!.runs.none { it in shown }, "$where: starts at $start")
             fun Book.others() = ringing(now, zone).filter { it.run !in shown }.take(40).toList()
-            if (book.pause == null && book.sets.all { it.repeats }) assertEquals(book.others(), moved.others(), "$where: starts at $start")
+            if (book.pause == null && book.sets.all { it.repeats }) assertEquals(loud.others(), moved.others(), "$where: starts at $start")
         }
 
         // Nothing is lost when the app is restarted.

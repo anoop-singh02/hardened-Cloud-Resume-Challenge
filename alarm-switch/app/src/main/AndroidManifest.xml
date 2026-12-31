@@ -83,24 +83,46 @@
         <receiver
             android:name=".widget.SwitchWidget"
             android:exported="false"
-            android:label="@string/widget_name">
+            android:label="@string/switch_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget" />
+                android:resource="@xml/widget_switch" />
+        </receiver>
+        <receiver
+            android:name=".widget.SunriseWidget"
+            android:exported="false"
+            android:label="@string/sunrise_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_sunrise" />
+        </receiver>
+        <receiver
+            android:name=".widget.ClockWidget"
+            android:exported="false"
+            android:label="@string/clock_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_clock" />
         </receiver>
         <receiver
             android:name=".widget.SunWidget"
             android:exported="false"
-            android:label="@string/sun_name">
+            android:label="@string/dial_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_sun" />
+                android:resource="@xml/widget_dial" />
         </receiver>
         <receiver
             android:name=".widget.WeekWidget"
@@ -112,6 +134,17 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_week" />
+        </receiver>
+        <receiver
+            android:name=".widget.ButtonWidget"
+            android:exported="false"
+            android:label="@string/button_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_button" />
         </receiver>
 
         <service

@@ -6,77 +6,82 @@ import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.serialization.Serializable
 
-/** The colours on offer. The hue is all that differs; every shade is worked out from it. */
+/** The looks on offer. Each is another light behind the same horizon. */
 @Serializable
-enum class Colour(val hue: Double?) {
-    MINT(174.0),
-    SKY(232.0),
-    LILAC(300.0),
-    ROSE(8.0),
-    AMBER(82.0),
-    /** The main colour of the wallpaper. */
+enum class Colour(internal val light: Palette?) {
+    SUNRISE(Palette.of("FFF3DC FFB65C FF6A45 A92C78 3B1B66 101019 08080D")),
+    AURORA(Palette.of("EFFFF6 6BF5BE 16B8A2 0C5F86 0B2850 0B1417 05090B")),
+    BLUE_HOUR(Palette.of("F2F8FF 86CBFF 3F7DFF 4630D6 22126B 0D1020 06070F")),
+    EMBER(Palette.of("FFEDE4 FF9070 F2383C 7E123F 2E0A35 170C0F 0A0607")),
+    ORCHID(Palette.of("FFF1FB FF9FDF C455FF 5530D0 1E1460 130E1D 08060D")),
+    MOONLIGHT(Palette.of("FFFFFF DDE1E8 8E94A1 444955 1F232C 121417 08090B")),
+    /** Made from the main colour of the wallpaper. */
     WALLPAPER(null),
 }
 
-/**
- * Every colour in the app and on the widget, as ARGB. "Lit" is on, "off" is off.
- *
- * Shades are fixed steps of lightness in OKLCH, a colour space where equal lightness looks
- * equally light in any hue. So text stays readable whichever colour is chosen.
- */
+/** Every colour in the app and on the widgets, as ARGB. The sun is up when the alarms are on. When they are off, it is night. */
 data class Palette(
-    /** The switch is on: the lit surface, its staircase, and the text on it. */
+    /** The light behind the horizon, from the sun outwards. */
+    val sun: Int,
+    /** Closest to the sun. In the app also what stands out from everything else. */
     val lit: Int,
-    val litStep: Int,
-    val ink: Int,
-    val inkSoft: Int,
-    /** The switch is off. */
-    val off: Int,
-    val offStep: Int,
-    val offTrack: Int,
-    val offDim: Int,
-    /** The app's background, cards on it, and controls on those. */
+    val dawn: Int,
+    val haze: Int,
+    val deep: Int,
+    /** The sky without that light, high up, and the ground below it, which is also the app's background. */
+    val sky: Int,
     val night: Int,
-    val card: Int,
-    val control: Int,
-    /** Text on any of the dark surfaces. */
-    val moon: Int,
-    val moonSoft: Int,
-    /** The large buttons of the alarm screen: easy to find in the dark, but not a lamp. */
-    val dusk: Int,
 ) {
-    companion object {
-        /** Dark surfaces are a cool night blue under every colour. Only what is lit changes. */
-        private const val NIGHT = 215.0
+    /** Cards on the background, and controls on those. */
+    val card: Int = WHITE.faded(0.07f).over(night)
+    val control: Int = WHITE.faded(0.13f).over(night)
 
-        /** [strength] runs from 0 for greys to 1 for full colour. */
+    /** Text on any of the dark surfaces. */
+    val moon: Int = WHITE.faded(0.93f).over(night)
+    val moonSoft: Int = WHITE.faded(0.62f).over(night)
+
+    /** Text on what is [lit]. */
+    val ink: Int = Oklch.fromArgb(deep).run { Oklch(0.21, minOf(chroma, 0.045), hue).toArgb() }
+
+    /** The large buttons of the alarm screen: easy to find in the dark, but not a lamp. */
+    val dusk: Int = Oklch.fromArgb(dawn).run { Oklch(0.495, minOf(chroma, 0.085), hue).toArgb() }
+
+    /** The colour of one in a row of alarms: from where the light is faint, at 0, to right next to the sun, at 1. */
+    fun along(way: Float): Int = if (way < 0.5f) dawn.faded(2 * way).over(haze) else lit.faded(2 * way - 1).over(dawn)
+
+    companion object {
+        const val WHITE = 0xFFFFFFFF.toInt()
+
+        /** The seven colours of a light, from the sun to the ground. */
+        internal fun of(light: String): Palette =
+            light.split(' ').map { 0xFF000000.toInt() or it.toInt(16) }.let { Palette(it[0], it[1], it[2], it[3], it[4], it[5], it[6]) }
+
+        /**
+         * A light of any colour. [strength] runs from 0 for greys to 1 for full colour. As in a real sky, it turns
+         * towards the colour of the night with every step away from the sun.
+         */
         fun of(hue: Double, strength: Double = 1.0): Palette {
-            fun shade(lightness: Double, chroma: Double) = Oklch(lightness, chroma * strength, hue).toArgb()
-            fun night(lightness: Double, chroma: Double) = Oklch(lightness, chroma * strength, NIGHT).toArgb()
+            val turn = (NIGHT - hue + 540).mod(360.0) - 180
+            fun shade(lightness: Double, chroma: Double, away: Double) = Oklch(lightness, chroma * strength, hue + turn * away).toArgb()
             return Palette(
-                lit = shade(0.898, 0.083),
-                litStep = shade(0.845, 0.094),
-                ink = shade(0.222, 0.034),
-                inkSoft = shade(0.372, 0.050),
-                off = night(0.250, 0.028),
-                offStep = night(0.300, 0.036),
-                offTrack = night(0.360, 0.044),
-                offDim = shade(0.555, 0.034),
-                night = night(0.140, 0.014),
-                card = night(0.222, 0.022),
-                control = night(0.310, 0.032),
-                moon = shade(0.915, 0.022),
-                moonSoft = shade(0.725, 0.030),
-                dusk = shade(0.490, 0.075),
+                sun = shade(0.975, 0.025, 0.0),
+                lit = shade(0.835, 0.135, 0.0),
+                dawn = shade(0.680, 0.190, 0.15),
+                haze = shade(0.465, 0.180, 0.50),
+                deep = shade(0.280, 0.115, 0.85),
+                sky = shade(0.180, 0.022, 0.85),
+                night = shade(0.135, 0.012, 0.85),
             )
         }
 
+        private const val NIGHT = 285.0
+
         /** [wallpaper] holds the wallpaper's main colours, the one that fills most of it first. */
-        fun of(colour: Colour, wallpaper: List<Int>): Palette =
-            colour.hue?.let { of(it) } ?: matching(wallpaper) ?: of(Colour.MINT.hue!!)
+        fun of(colour: Colour, wallpaper: List<Int>): Palette = colour.light ?: matching(wallpaper) ?: Colour.SUNRISE.light!!
 
         /**
          * Skips past black, white and grey to the first real colour, since a dark photo with one
@@ -90,14 +95,26 @@ data class Palette(
     }
 }
 
+/** This colour with [share] of its strength. */
+fun Int.faded(share: Float): Int = (this and 0xFFFFFF) or ((this ushr 24) * share).roundToInt().coerceIn(0, 255).shl(24)
+
+/** What the eye gets to see of a colour that is see-through and lies on an opaque [ground]. */
+fun Int.over(ground: Int): Int {
+    val share = (this ushr 24) / 255f
+    fun mixed(shift: Int) = ((this shr shift and 0xFF) * share + (ground shr shift and 0xFF) * (1 - share)).roundToInt() shl shift
+    return (0xFF shl 24) or mixed(16) or mixed(8) or mixed(0)
+}
+
 /** WCAG contrast ratio between two opaque colours, from 1 to 21. */
 fun contrast(a: Int, b: Int): Double {
-    fun luminance(argb: Int): Double {
-        val (r, g, b) = argb.toLinear()
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
     val (dark, light) = listOf(luminance(a), luminance(b)).sorted()
     return (light + 0.05) / (dark + 0.05)
+}
+
+/** How much light a colour gives off, from 0 to 1. */
+fun luminance(argb: Int): Double {
+    val (r, g, b) = argb.toLinear()
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /** Björn Ottosson's OKLCH: lightness 0..1, chroma from 0, hue in degrees. */

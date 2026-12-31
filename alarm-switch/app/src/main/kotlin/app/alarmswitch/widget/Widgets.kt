@@ -44,10 +44,18 @@ internal enum class Kind(
     /** In case the home screen does not say how large it is. */
     val usualSize: SizeF,
     val drawing: (Context, Scene, Palette) -> WidgetDrawing,
+    /** Whether it tells the time, which goes on while nothing else changes. */
+    val ticks: Boolean = false,
 ) {
-    SWITCH(SwitchWidget::class.java, R.string.widget_name, R.string.widget_description, SizeF(360f, 96f), ::SwitchDrawing),
-    SUN(SunWidget::class.java, R.string.sun_name, R.string.sun_description, SizeF(172f, 172f), ::SunDrawing),
+    SWITCH(SwitchWidget::class.java, R.string.switch_name, R.string.switch_description, SizeF(360f, 96f), ::SwitchDrawing),
+    SUNRISE(SunriseWidget::class.java, R.string.sunrise_name, R.string.sunrise_description, SizeF(360f, 204f), ::SwitchDrawing),
+    CLOCK(
+        ClockWidget::class.java, R.string.clock_name, R.string.clock_description, SizeF(360f, 204f),
+        { context, scene, palette -> SwitchDrawing(context, scene, palette, clock = true) }, ticks = true,
+    ),
+    DIAL(SunWidget::class.java, R.string.dial_name, R.string.dial_description, SizeF(172f, 172f), ::DialDrawing, ticks = true),
     WEEK(WeekWidget::class.java, R.string.week_name, R.string.week_description, SizeF(360f, 96f), ::WeekDrawing),
+    BUTTON(ButtonWidget::class.java, R.string.button_name, R.string.button_description, SizeF(76f, 96f), ::SwitchDrawing),
 }
 
 /**
@@ -82,6 +90,7 @@ internal object Widgets {
         val colours = palette.hashCode()
         // One change often leads to several calls. They must not cut off the film that shows it.
         if (moving && playing?.let { it.scene == scene && it.colours == colours && SystemClock.uptimeMillis() < it.until } == true) return
+        if (playing != null) alarms.scheduler.widgetsHaveSettled()
         playing = null
 
         val old = alarms.memory.shown
@@ -100,6 +109,8 @@ internal object Widgets {
         if (from != null) {
             val film = Playing(scene, colours, SystemClock.uptimeMillis() + FILM_MILLIS)
             playing = film
+            // A clock in a film stands still, and must not stay there.
+            if (placed.keys.any { it.ticks }) alarms.scheduler.settleWidgets()
             main.postDelayed({ if (isPlaying(film)) redraw(context, moving = false) }, FILM_MILLIS)
         }
     }
@@ -186,14 +197,15 @@ internal object Widgets {
         val scene = alarms.book.value.scene(Time.now(), ZoneId.systemDefault(), context.wording())
         if (SDK_INT < VANILLA_ICE_CREAM || scene.face.why == Why.EMPTY || scene.morning) return
         for (kind in Kind.entries) {
-            val preview = kind.drawing(context, scene, alarms.palette()).preview()
+            val preview = kind.drawing(context, scene, alarms.palette()).preview(kind.usualSize)
             // Android allows this about twice an hour, and otherwise keeps the picture it has.
             manager.setWidgetPreview(ComponentName(context, kind.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview)
         }
     }
 
-    fun arePlaced(context: Context): Boolean =
-        AppWidgetManager.getInstance(context)?.let { manager -> Kind.entries.any { manager.ids(context, it).isNotEmpty() } } ?: false
+    /** How many are on the home screen. */
+    fun placed(context: Context): Int =
+        AppWidgetManager.getInstance(context)?.let { manager -> Kind.entries.sumOf { manager.ids(context, it).size } } ?: 0
 
     /** Asks the home screen to add one. False if this home screen cannot be asked. */
     fun offer(context: Context, kind: Kind): Boolean {

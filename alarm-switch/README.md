@@ -6,7 +6,8 @@ You say when to wake up once, for example 6:00 to 8:00 every 5 minutes on weekda
 the alarms set themselves, each one a little louder than the one before. A widget turns all of them
 off or on with one tap, and off means the next morning only, so nobody has to remember to turn them
 back on. A single morning can also start later, even after its first alarm has rung: that takes two
-taps in the app, or two on the alarm screen after Stop.
+taps in the app, or two on the alarm screen after Stop. And whoever says "I'm up" is asked once more
+ten minutes later, because people say that in their sleep.
 
 It needs Android 14 or newer and was made for a Pixel 10 Pro on Android 17. It has nothing to do
 with the rest of this repository, and nothing outside this folder and
@@ -14,17 +15,24 @@ with the rest of this repository, and nothing outside this folder and
 
 ## On the home screen
 
-There are three widgets. The app offers them on a page of its own, and the home screen has them in
+There are six widgets. The app offers them on a page of its own, and the home screen has them in
 its list.
 
 - **Alarm switch** says when the alarms ring, and switches all of them.
-- **Alarm sun** does the same, but is round. Every alarm is a ray, as long as it is loud. When they
-  are off, a moon is left.
+- **Alarm sunrise** is the same, but two rows high, with a time that can be read across the room.
+- **Alarm clock** tells the time, and has the switch below it.
+- **Alarm dial** is a clock with a mark for each alarm, where the hour hand is when it rings. A tap
+  switches all of them.
 - **Alarm week** has a window for each of the next seven days, lit if its alarms are on. A tap
   switches that day and no other.
+- **Alarm button** is the smallest: a sun or a moon to tap.
 
-From Android 16 on they move whenever something changes, unless animations are switched off in the
-phone's settings.
+All of them are windows onto the same sky, and so are the app's main page and its icon. The sun is up
+while the alarms are on, and when they are off it is night. There are six colours of light to choose
+from, and one made from the wallpaper.
+
+From Android 16 on the widgets move whenever something changes, unless animations are switched off in
+the phone's settings.
 
 ## Installing it
 
@@ -67,10 +75,14 @@ repository, they can send phones an app of their own.
   `app/build/pictures`.
 - `phone-test.py` uses the app on a running emulator, the way its owner does, and touches things
   the way a sleepy one does.
-- `tools/` makes the logo, the switch and the three alarm sounds.
+- `tools/` makes the logo and the three alarm sounds.
 
-Each widget has two classes. Its `Drawing` says how it looks and what a tap does. Its `Film` leads
-from how it looked before to how it looks now. That is a
+Everything with a sun in it is drawn by code, in `Sky.kt` and `Dial.kt`. They draw on a `Paper`, which
+is either a picture or a film, so both look the same. When the icon or the pictures in the home
+screen's list no longer match what the code draws, a test fails and says where the new ones are.
+
+Each layout of a widget has two classes. Its `Drawing` says how it looks and what a tap does. Its
+`Film` leads from how it looked before to how it looks now. That is a
 [Remote Compose](https://developer.android.com/jetpack/androidx/releases/compose-remote) document,
 which the home screen plays by itself while the app sleeps. Three seconds later the plain drawing
 takes its place. So a film can fail and nothing is lost: not a tap, not an alarm, not even the
@@ -82,9 +94,11 @@ Five rules hold everywhere:
 - The switch changes exactly the alarms it shows, never others.
 - An alarm that is set rings: after a restart, before the phone is unlocked, with the alarm volume
   turned down, or with its sound file gone.
-- Once a morning has begun, no single touch switches off any of it. Whoever stops the first alarm is
-  half asleep, and may touch the same place twice. So "I'm up" asks first, "Sleep longer" asks until
-  when, and touching the same place again answers neither.
+- Nothing that somebody does half asleep ends a morning. Whoever stops the first alarm may touch the
+  same place twice, or say "I'm up" and sleep on. So "I'm up" only makes it quiet for about ten
+  minutes. Then the next alarm rings and asks, and only a long yes there switches off the rest. Without
+  an answer, all of them ring. Whoever is wide awake can end it sooner, with the switch in the app and
+  two yeses. In the three hours before the first alarm, every switch asks first.
 - The alarm screen is dark and leaves the brightness to the phone, however loud the alarm has got. It
   is the first thing somebody sees who was asleep a moment ago.
 - The main page has the next alarms, the switch, and two buttons. What not every day needs is behind

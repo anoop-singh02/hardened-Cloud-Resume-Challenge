@@ -139,6 +139,18 @@ data class Pause(
     fun covers(date: LocalDate): Boolean = backOn == null || date < backOn
 }
 
+/**
+ * Somebody said "I'm up" at [sinceMillis]. People say that half asleep, or touch it by accident, so nothing is
+ * switched off for it. It is only quiet until [untilMillis], when an alarm [asks] whether it is true.
+ */
+@Serializable
+data class Up(val sinceMillis: Long, val untilMillis: Long, val asks: Boolean = true) {
+    val until: Instant get() = Instant.ofEpochMilli(untilMillis)
+
+    /** Never for longer than [QUIET], whatever the times are. */
+    fun quiets(at: Instant): Boolean = at.toEpochMilli() in sinceMillis + 1..<minOf(untilMillis, sinceMillis + QUIET.toMillis())
+}
+
 /** "Ring again in 5 minutes", for alarms with nothing left behind them. */
 @Serializable
 data class Again(val run: RunKey, val slotIndex: Int, val atMillis: Long)
@@ -153,7 +165,7 @@ data class Settings(
     /** Say so in the evening if tomorrow's alarms were switched off earlier and may be forgotten. */
     val eveningCheck: Boolean = true,
     val eveningCheckAt: Int = 21 * 60,
-    val colour: Colour = Colour.MINT,
+    val colour: Colour = Colour.SUNRISE,
 )
 
 /** Everything the app remembers. */
@@ -167,6 +179,7 @@ data class Book(
     val extras: Set<RunKey> = emptySet(),
     val pause: Pause? = null,
     val again: Again? = null,
+    val up: Up? = null,
     val settings: Settings = Settings(),
     val nextId: Int = 1,
 ) {

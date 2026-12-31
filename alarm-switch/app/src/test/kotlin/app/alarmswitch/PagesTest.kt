@@ -21,12 +21,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
+import androidx.test.platform.app.InstrumentationRegistry
 import app.alarmswitch.core.keepOff
 import app.alarmswitch.ui.MainActivity
 import app.alarmswitch.ui.Pages
 import app.alarmswitch.ui.Shades
 import app.alarmswitch.ui.SwitchTheme
+import app.alarmswitch.widget.openApp
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,34 +46,25 @@ class PagesTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    /** Whether the phone's own clock at the top is dark, as it has to be on something bright. */
-    private fun darkClock(): Boolean {
-        compose.waitForIdle()
-        return compose.runOnUiThread { compose.activity.window.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars } }
-    }
-
     private fun open(text: String) = compose.onAllNodesWithText(text).onFirst().performScrollTo().performClick()
 
     private fun tap(what: String) = compose.onNodeWithContentDescription(what).performClick()
 
     @Test
-    fun `the clock at the top can be read on every page`() {
-        assertEquals(false, darkClock(), "the very first page")
+    fun `the phone's own clock at the top is white on every page, because all of them are dark there`() {
+        fun look(page: String) {
+            compose.waitForIdle()
+            val dark = compose.runOnUiThread { compose.activity.window.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars } }
+            assertFalse(dark, page)
+        }
+        look("the very first page")
         night.with(MORNING)
-        assertEquals(true, darkClock(), "the main page while it is lit")
-        open("Change time")
-        assertEquals(true, darkClock(), "the main page with times to choose from")
-        open("Change all days")
-        assertEquals(false, darkClock(), "a set")
-        tap("Close")
-        assertEquals(true, darkClock(), "back on the main page")
-
+        look("the main page")
         open("More")
-        assertEquals(false, darkClock(), "the page with the rest")
+        look("the page with the rest")
         tap("Back")
-        assertEquals(true, darkClock(), "back on the main page once more")
         night.alarms.switch(false)
-        assertEquals(false, darkClock(), "the main page while it is dark")
+        look("the main page while they are off")
     }
 
     @Test
@@ -85,7 +79,7 @@ class PagesTest {
         isOpen("Change time")
         for (way in listOf({ tap("Back") }, ::back)) {
             open("More")
-            for ((page, title) in listOf("Settings" to "Updates", "Widgets" to "Alarm sun", "Add more alarms" to "New alarms", "6:00 to 8:00 AM" to "Change alarms")) {
+            for ((page, title) in listOf("Settings" to "Updates", "Widgets" to "Alarm dial", "Add more alarms" to "New alarms", "6:00 to 8:00 AM" to "Change alarms")) {
                 if (page == "Add more alarms") tap(page) else open(page)
                 isOpen(title)
                 if (title.endsWith("alarms")) back() else way()
@@ -93,6 +87,30 @@ class PagesTest {
             }
             way()
             isOpen("Change time")
+        }
+    }
+
+    @Test
+    fun `a widget opens the main page, and the icon the page that was left open`() {
+        night.with(MORNING)
+        val widget = shadowOf(openApp(night.app)).savedIntent
+        val icon = night.app.packageManager.getLaunchIntentForPackage(night.app.packageName)!!
+        fun come(way: Intent) = compose.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, way) }
+        fun isOpen(page: String) = compose.onNodeWithText(page).assertExists()
+
+        open("More")
+        open("Widgets")
+        come(icon)
+        isOpen("Alarm dial")
+        repeat(2) {
+            come(widget)
+            isOpen("Change time")
+            open("More")
+            open("6:00 to 8:00 AM")
+            come(widget)
+            isOpen("Change alarms")
+            tap("Close")
+            isOpen("Next 7 days")
         }
     }
 
@@ -104,7 +122,7 @@ class PagesTest {
     @Test
     fun `a page that version 1 2 left open leads back to the main page`() {
         night.with(MORNING)
-        for ((page, title) in listOf("settings" to "Updates", "widgets" to "Alarm sun", "record" to "What happened", "edit:1" to "Change alarms")) for (byHand in listOf(true, false)) {
+        for ((page, title) in listOf("settings" to "Updates", "widgets" to "Alarm dial", "record" to "What happened", "edit:1" to "Change alarms")) for (byHand in listOf(true, false)) {
             compose.runOnUiThread {
                 compose.activity.setContent {
                     key(page, byHand) {
@@ -159,7 +177,7 @@ class PagesTest {
         tap("Back")
         open("Settings")
         look("settings")
-        for (setting in listOf("When you switch off", "Evening reminder", "Colour", "Test alarm", "Phone settings", "Updates")) {
+        for (setting in listOf("When you switch off", "Evening reminder", "Color", "Test alarm", "Phone settings", "Updates")) {
             open(setting)
             look(setting)
         }
@@ -186,8 +204,14 @@ class PagesTest {
         night.nextRing()
         night.tap(TapReceiver.STOP)
         look("the main page while a morning is under way")
-        tap("Alarms for today")
+        fun touchTheSwitch() = compose.onNodeWithContentDescription("Alarms for today").performScrollTo().performClick()
+        touchTheSwitch()
         look("the question")
+        answer("Yes, I'm up")
+        compose.waitUntil(5000) { night.rings().first() == june(8, 7, 10) }
+        look("the main page while it is quiet")
+        touchTheSwitch()
+        look("the question after that")
         answer("Keep them on")
         open("More")
         open("What happened")

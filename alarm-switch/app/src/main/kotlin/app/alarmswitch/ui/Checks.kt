@@ -112,6 +112,9 @@ internal fun Context.fix(problem: Problem) {
 
 internal fun Context.openClockApp() = open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
 
+internal fun Context.openHomeScreen() =
+    open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
 internal fun Context.open(page: Intent) {
     try {
         startActivity(page)

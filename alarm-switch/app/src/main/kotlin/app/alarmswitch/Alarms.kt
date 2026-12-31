@@ -13,11 +13,12 @@ import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Stretch
 import app.alarmswitch.core.Where
 import app.alarmswitch.core.Wording
+import app.alarmswitch.core.asksFirst
 import app.alarmswitch.core.certainUntil
 import app.alarmswitch.core.difference
 import app.alarmswitch.core.due
-import app.alarmswitch.core.finish
-import app.alarmswitch.core.isUnderWay
+import app.alarmswitch.core.end
+import app.alarmswitch.core.guarded
 import app.alarmswitch.core.missed
 import app.alarmswitch.core.osPlan
 import app.alarmswitch.core.recall
@@ -27,6 +28,7 @@ import app.alarmswitch.core.switchOff
 import app.alarmswitch.core.switchOn
 import app.alarmswitch.core.tidied
 import app.alarmswitch.core.underWay
+import app.alarmswitch.core.up
 import app.alarmswitch.ring.PhoneSounds
 import app.alarmswitch.ring.RingService
 import app.alarmswitch.widget.Widgets
@@ -52,7 +54,7 @@ import kotlinx.coroutines.launch
 class Alarms private constructor(private val app: Context) {
     internal val memory = Memory(app)
     private val store = Store(app)
-    private val scheduler = Scheduler(app)
+    internal val scheduler = Scheduler(app)
     private val state = MutableStateFlow(store.load())
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
@@ -104,13 +106,13 @@ class Alarms private constructor(private val app: Context) {
     fun sync() = change(null) { _, _ -> this }
 
     /**
-     * The big switch. From the first alarm of a morning to the last it does not switch off, because
-     * a sleepy thumb that means Stop, or taps it twice, must not cancel the rest. Only [finish] does.
+     * The big switch. From shortly before the first alarm of a morning until the last it does not switch off,
+     * because a sleepy thumb, or one that means Stop, must not cancel the rest. Only [end] does.
      */
     fun switch(on: Boolean, where: Where? = Where.APP) {
         if (!on) {
             if (RingService.ringing.value != null) return RingService.stop(where)
-            if (RingService.justStopped || underWay() != null) return redraw()
+            if (RingService.justStopped || state.value.guarded(Time.now(), ZoneId.systemDefault()) != null) return redraw()
         }
         change(where) { now, zone -> if (on) switchOn(now, zone) else switchOff(now, zone) }
     }
@@ -118,12 +120,9 @@ class Alarms private constructor(private val app: Context) {
     /** One day of the week ahead. Like [switch], it leaves the rest of a morning alone. */
     fun switchDay(date: LocalDate, on: Boolean, where: Where?) {
         val asleep = RingService.ringing.value != null || RingService.justStopped
-        if (!on && (asleep || state.value.isUnderWay(date, Time.now(), ZoneId.systemDefault()))) return redraw()
+        if (!on && (asleep || state.value.asksFirst(date, Time.now(), ZoneId.systemDefault()))) return redraw()
         change(where) { now, zone -> switchDay(date, on, now, zone) }
     }
-
-    /** What is still to come of a morning that has begun. */
-    fun underWay(): Stretch? = state.value.underWay(Time.now(), ZoneId.systemDefault())
 
     /** Android says the alarm for [at] is due. */
     fun ring(at: Instant) {
@@ -143,10 +142,16 @@ class Alarms private constructor(private val app: Context) {
 
     fun due(at: Instant): Occurrence? = state.value.due(at, Time.now(), ZoneId.systemDefault())
 
-    /** Nothing more this morning. For when somebody was asked and said that they are up. */
-    fun finish(where: Where?) {
+    /** "I'm up", said at the moment [at]. It is quiet for a while then, and after that an alarm asks whether it is true. */
+    fun up(where: Where?, at: Instant = Time.now()) {
         RingService.stop(where)
-        change(where) { now, zone -> finish(now, zone) }
+        change(where) { _, zone -> up(at, zone) }
+    }
+
+    /** Nothing more this morning. For when somebody was asked and said yes. */
+    fun end(where: Where?) {
+        RingService.stop(where)
+        change(where) { now, zone -> end(now, zone) }
     }
 
     /** The phone restarted or its clock was moved, and an alarm may have been due meanwhile. */

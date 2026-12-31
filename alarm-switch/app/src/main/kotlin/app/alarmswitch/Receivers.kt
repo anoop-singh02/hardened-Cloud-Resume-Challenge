@@ -19,6 +19,7 @@ class ClockReceiver : BroadcastReceiver() {
         val alarms = Alarms.of(context)
         when (intent.action) {
             RING -> alarms.ring(Instant.ofEpochMilli(intent.getLongExtra(AT, 0)))
+            SETTLE -> Widgets.redraw(context, moving = false)
             EVENING -> {
                 Notices.evening(context, alarms.book.value)
                 alarms.sync()
@@ -43,6 +44,7 @@ class ClockReceiver : BroadcastReceiver() {
         const val RING = "app.alarmswitch.RING"
         const val REFRESH = "app.alarmswitch.REFRESH"
         const val EVENING = "app.alarmswitch.EVENING"
+        const val SETTLE = "app.alarmswitch.SETTLE"
 
         /** The moment the alarm was set for, which can be earlier than now after a restart. */
         const val AT = "at"
