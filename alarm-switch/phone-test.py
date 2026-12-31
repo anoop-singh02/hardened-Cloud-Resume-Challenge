@@ -683,6 +683,21 @@ def say_im_up(name):
     return place
 
 
+def when_it_asks():
+    """The moment at which an alarm asks somebody who says now that they are up."""
+    second = now() % 60
+    if second > 45:
+        # Ten minutes are counted from the minute in which it is said, and that is about to end.
+        time.sleep(61 - second)
+    # They ring every five minutes.
+    return -(-(now() // 60 * 60 + 600) // 300) * 300
+
+
+def clock(moment):
+    """Hour and minute."""
+    return time.gmtime(moment)[3:5]
+
+
 def wait_for_the_question(weekday, hour, minute):
     """Ten minutes after "I'm up", an alarm asks whether that is true."""
     shell("input keyevent KEYCODE_SLEEP")
@@ -786,16 +801,18 @@ def touch_the_widget(tuesday):
 
     go_home()
     make_sure("it says I'm up from then on", words(until("the button", lambda: on_the_widget("pill"))) == "I'm up")
-    touch(middle(on_the_widget("pill")))
-    first_ring(tuesday + 600, "\"I'm up\" on the widget makes it quiet until 6:10")
+    pill = middle(on_the_widget("pill"))
+    asks = when_it_asks()
+    touch(pill)
+    first_ring(asks, "\"I'm up\" on the widget makes it quiet for ten minutes")
     go_home()
-    until("the widget to say so", lambda: find("6:10 to 8:00 AM"))
+    until("the widget to say so", lambda: find("%d:%02d to 8:00 AM" % clock(asks)))
     shot("9-widget-quiet")
-    wake_up(1, 6, 10)
+    wake_up(1, *clock(asks))
     go_home()
     touch(middle(until("Stop on the widget", lambda: on_the_widget("pill"))))
     until_silence()
-    first_ring(tuesday + 900, "it rings then, and Stop on the widget leaves 6:15 on")
+    first_ring(asks + 300, "it rings then, and Stop on the widget leaves the next one on")
 
 
 def swipe_across_the_switch(first):
@@ -841,8 +858,10 @@ def touch_the_tile(wednesday):
     until_silence()
     time.sleep(3)
     first_ring(wednesday + 300, "tapping the tile twice leaves 6:05 on")
-    tap_the_tile()
-    first_ring(wednesday + 600, "a tap on it later makes it quiet until 6:10")
+    tile = middle(until("the tile", lambda: find("Alarms")))
+    asks = when_it_asks()
+    touch(tile)
+    first_ring(asks, "a tap on it later makes it quiet for ten minutes")
     shot("11-tile-quiet")
 
 
@@ -1093,22 +1112,23 @@ def start_the_home_screen_again():
 def a_morning_with_them(monday):
     choose_volume()
     # Each of them stops one alarm, and then says that somebody is up. The one after that asks.
-    stop_with = [widget for widget in WIDGETS if widget not in ("Alarm switch", "Alarm week")]
-    for i, widget in enumerate(stop_with):
-        wake_up(0, 6, 10 * i)
+    following = monday
+    for widget in [widget for widget in WIDGETS if widget not in ("Alarm switch", "Alarm week")]:
+        wake_up(0, *clock(following))
         go_home(widget)
         spot = spot_on(widget, says="(.* )?Stop")
-        if i == 0:
+        if following == monday:
             look_at_them("ringing")
             turn_to(widget)
         touch(spot)
         touch(spot)
         until_silence()
-        first_ring(monday + 600 * i + 300, f"tapping the {widget} twice while an alarm rings leaves the next one on")
+        first_ring(following + 300, f"tapping the {widget} twice while an alarm rings leaves the next one on")
         time.sleep(3)
         go_home(widget)
-        touch(spot_on(widget, says="(.* )?I'm up"))
-        following = monday + 600 * (i + 1)
+        spot = spot_on(widget, says="(.* )?I'm up")
+        following = when_it_asks()
+        touch(spot)
         first_ring(following, f"\"I'm up\" on the {widget} makes it quiet for ten minutes")
     go_home("Alarm week")
     look_at_them("quiet")
@@ -1121,7 +1141,7 @@ def a_morning_with_them(monday):
     first_ring(following, "tomorrow can be switched meanwhile, and today does not suffer from it")
     touch(middle(window("Tuesday")))
     until("Tuesday to be on", lambda: monday + DAY in rings())
-    wait_for_the_question(0, 6, 10 * len(stop_with))
+    wait_for_the_question(0, *clock(following))
     tap("Yes, I'm up", hold=1500)
     until_silence()
     first_ring(monday + DAY, "then an alarm asks, and a long yes ends the morning")
