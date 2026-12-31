@@ -24,11 +24,16 @@ import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.widget.Kind
 import app.alarmswitch.widget.SwitchDrawing
+import java.time.Clock
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +45,18 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w427dp-h952dp-xxhdpi")
 class WordsTest {
     private val context get() = RuntimeEnvironment.getApplication()
+
+    /** Times and dates get no longer than late on a Wednesday in September. */
+    @Before
+    fun stopTheClock() {
+        val late = LocalDateTime.of(2026, 9, 23, 22, 44).atZone(ZoneId.systemDefault())
+        Time.clock = Clock.fixed(late.toInstant(), late.zone)
+    }
+
+    @After
+    fun letItRun() {
+        Time.clock = Clock.systemUTC()
+    }
 
     @Test
     fun `every word fits`() = look(1f, use24h = false)
