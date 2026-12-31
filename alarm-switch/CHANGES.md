@@ -5,9 +5,9 @@ To release, add an entry on top and merge it to `main`. See the README.
 
 ## 1.4
 
-One slip can no longer end your morning. I'm up now makes it quiet for about ten minutes, and then one
-more alarm asks if you're really up. Hold Yes, and the rest are off. Do nothing, and they all ring.
-Shortly before your first alarm, switching off asks first too.
+One slip can no longer end your morning. When you tap I'm up, it stays quiet for about ten minutes, and
+then one more alarm asks if you're really up. Hold Yes, and the rest are off. Do nothing, and they all
+ring. Shortly before your first alarm, switching them off asks first too.
 
 And there is a whole new look. The sun is up when your alarms are on, and it is night when they are
 off. Pick one of six new colors under More, Settings, Color. Six new widgets are under More, Widgets:

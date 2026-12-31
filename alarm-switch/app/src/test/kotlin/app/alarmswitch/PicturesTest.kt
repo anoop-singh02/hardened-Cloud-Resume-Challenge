@@ -363,7 +363,7 @@ class PicturesTest {
     private fun sayImUp() = compose.onNodeWithText("I'm up").performClick()
 
     @Test
-    fun `after saying I'm up`() = ring("ring-quiet", 3) { sayImUp() }
+    fun `after saying I'm up`() = ring("ring-quiet", 1) { sayImUp() }
 
     /** What asks whether that was true. */
     private fun ringToAsk(name: String, alarms: Int = 1, act: () -> Unit = {}) {
