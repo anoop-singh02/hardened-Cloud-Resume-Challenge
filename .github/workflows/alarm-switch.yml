@@ -122,6 +122,24 @@ jobs:
             -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Use the app on it
         run: python3 phone-test.py ${{ matrix.part }} "$RUNNER_TEMP/this" "$RUNNER_TEMP/next"
+      # Only for looking at it from where this is written. It goes again before this is merged.
+      - name: Show the pictures
+        if: always()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pictures"
+          "$RUNNER_TEMP/pictures/bin/pip" install -q pillow
+          "$RUNNER_TEMP/pictures/bin/python" - <<'END'
+          import base64, io, pathlib
+          from PIL import Image
+          for path in sorted(pathlib.Path("phone-test").glob("*.png")):
+              picture = Image.open(path).convert("RGB")
+              picture.thumbnail((600, 1300))
+              file = io.BytesIO()
+              picture.save(file, "WEBP", quality=82)
+              text = base64.b64encode(file.getvalue()).decode()
+              for at in range(0, len(text), 8000):
+                  print("PICTURE", path.stem, text[at:at + 8000])
+          END
       - uses: actions/upload-artifact@v4
         if: always()
         with:
