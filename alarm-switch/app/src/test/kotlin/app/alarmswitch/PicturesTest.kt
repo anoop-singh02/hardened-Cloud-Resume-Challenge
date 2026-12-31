@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -55,6 +57,7 @@ import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,6 +109,22 @@ class PicturesTest {
         sunday.with(MORNING, swim)
         sunday.alarms.switch(false)
         home("home-off")
+    }
+
+    /** Next to a word it would look like a full stop, and behind a letter like a speck of dust. */
+    @Test
+    fun `no star is near the words`() {
+        sunday.with(MORNING, swim)
+        sunday.alarms.switch(false)
+        home("home-stars")
+        val words = listOf("Tomorrow", "6:00", "AM", "to 8:00 AM", "Off. Back on Tuesday at 6:00 AM")
+            .map { compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        val all = Rect(words.minOf { it.left }, words.minOf { it.top }, words.maxOf { it.right }, words.maxOf { it.bottom })
+        val sky = BitmapFactory.decodeFile("$PICTURES/home-stars.png")
+        val lights = (0 until 2 * all.bottom.toInt()).flatMap { y -> (0 until sky.width).map { x -> Offset(x.toFloat(), y.toFloat()) } }
+            .filter { at -> sky.getPixel(at.x.toInt(), at.y.toInt()) and 0xFF > 32 && words.none { it.contains(at) } }
+        assertTrue(lights.size > 100, "Only ${lights.size} of its pixels shine")
+        assertEquals(emptyList(), lights.filter(all::contains))
     }
 
     @Test

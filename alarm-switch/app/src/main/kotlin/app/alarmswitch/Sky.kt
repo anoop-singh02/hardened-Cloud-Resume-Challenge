@@ -4,6 +4,8 @@ import android.graphics.RectF
 import app.alarmswitch.core.Palette
 import app.alarmswitch.core.Palette.Companion.WHITE
 import app.alarmswitch.core.faded
+import app.alarmswitch.core.over
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -27,8 +29,8 @@ internal class Sky(
     /** How far above the horizon the sun stands. If it does, a moon takes its place when the alarms are off. */
     val high: Float = 0f,
     stars: Int = 0,
-    /** Where words are. A star next to them would look like a full stop. */
-    words: RectF = RectF(),
+    /** Where words or a switch are. Next to a word a star would look like a full stop, and at the edge of a switch like a bump. */
+    clear: List<RectF> = emptyList(),
 ) {
     class Star(val x: Float, val y: Float, val radius: Float, val strength: Float)
 
@@ -42,7 +44,9 @@ internal class Sky(
         repeat(stars) {
             val (across, down, size) = List(3) { next() }
             val star = Star(across * width, down * minOf(height, rim), (0.45f + 0.5f * size) * dp, 0.10f + 0.55f * size * size * size)
-            if (!words.contains(star.x, star.y)) add(star)
+            // Right at the edge of the moon, it would look like a bump.
+            val atTheMoon = high > 0 && hypot(star.x - x, star.y - (rim - high)) < 1.3f * sun
+            if (!atTheMoon && clear.none { it.contains(star.x, star.y) }) add(star)
         }
     }
 }
@@ -90,7 +94,8 @@ internal fun <N> Paper<N>.lamp(track: RectF, dp: Float, palette: Palette, place:
     val round = track.height() / 2
     fun track(ink: Ink<N>, strength: N, line: Float = 0f) =
         box(track.left.n, track.top.n, track.right.n, track.bottom.n, ink, strength, round.n, line)
-    track(Ink.Plain(WHITE.faded(0.07f)), light.scaled(-1f, 1f))
+    // No star shines through it. That would look like a speck of dust.
+    track(Ink.Plain(WHITE.faded(0.07f).over(palette.sky)), light.scaled(-1f, 1f))
     track(Ink.Plain(BLACK.faded(0.35f)), light)
     track(Ink.Blend(track.left, 0f, track.right, 0f, Fade(0f to palette.haze.faded(0.13f), 1f to palette.dawn.faded(0.67f))), light)
     track(Ink.Plain(WHITE), light.scaled(0.07f, 0.13f), line = dp)

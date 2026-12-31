@@ -57,11 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toAndroidRectF
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +74,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.alarmswitch.Alarms
 import app.alarmswitch.R
@@ -117,6 +121,7 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int) -> Unit, onRec
     val scroll = rememberScrollState()
     val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     var horizon by remember { mutableFloatStateOf(0f) }
+    var written by remember { mutableStateOf(Rect.Zero) }
     val light by rememberLight(face.on)
 
     BoxWithConstraints(Modifier.fillMaxSize().background(shades.night)) {
@@ -126,12 +131,13 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int) -> Unit, onRec
         val ground = Modifier.fillMaxWidth().heightIn(min = maxHeight * 0.395f).padding(20.dp).navigationBarsPadding()
         // As high as the screen, or higher if it has to be. Then it scrolls.
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).sky(shades.palette, { horizon }, { light }).fadesUnder(statusBar) { scroll.value }
+            Modifier.fillMaxSize().verticalScroll(scroll).sky(shades.palette, { horizon }, { written }, { light }).fadesUnder(statusBar) { scroll.value }
                 .statusBarsPadding(),
         ) {
             NextAlarms(
                 face, onTime = { asked = true }, largest = if (low) 72 else 128,
-                Modifier.padding(top = this@BoxWithConstraints.maxHeight * 0.075f, bottom = 12.dp).padding(horizontal = 24.dp),
+                Modifier.padding(top = this@BoxWithConstraints.maxHeight * 0.075f, bottom = 12.dp).padding(horizontal = 24.dp)
+                    .onPlaced { written = Rect(it.positionInParent() + Offset(0f, statusBar.toFloat()), it.size.toSize()) },
             )
             Spacer(Modifier.weight(1f))
             AnimatedContent(
@@ -199,9 +205,12 @@ internal fun HomeScreen(alarms: Alarms, book: Book, onEdit: (Int) -> Unit, onRec
 }
 
 /** The same sky as on the widgets. The [light] comes up behind the [horizon], which is right above the switch. */
-private fun Modifier.sky(palette: Palette, horizon: () -> Float, light: () -> Float) = drawWithCache {
+private fun Modifier.sky(palette: Palette, horizon: () -> Float, words: () -> Rect, light: () -> Float) = drawWithCache {
     val (w, h) = size.width to size.height
-    val sky = Sky(w, h, density, x = w / 2, rim = horizon(), planet = (if (w > h) 3f else 1.5f) * w, reach = 330 * density, sun = 40 * density, stars = 70)
+    val sky = Sky(
+        w, h, density, x = w / 2, rim = horizon(), planet = (if (w > h) 3f else 1.5f) * w, reach = 330 * density, sun = 40 * density,
+        stars = 70, clear = listOf(words().inflate(14 * density).toAndroidRectF()),
+    )
     onDrawBehind { paper { sky(sky, palette, light()) } }
 }
 
@@ -229,7 +238,7 @@ private fun NextAlarms(face: Face, onTime: () -> Unit, largest: Int, modifier: M
     val soft by animateColorAsState(if (face.on) Color.White.copy(alpha = 0.82f) else shades.moonSoft, change(), label = "soft")
     val heading = Type.strong.copy(fontSize = 20.sp, lineHeight = 26.sp)
 
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier) {
         if (face.digits.isEmpty()) {
             Text(face.day, color = shades.moon, style = Type.title.copy(fontSize = 40.sp, lineHeight = 46.sp))
         } else {

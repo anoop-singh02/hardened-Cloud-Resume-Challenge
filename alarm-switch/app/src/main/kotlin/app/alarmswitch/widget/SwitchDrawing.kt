@@ -98,18 +98,33 @@ internal class SwitchDrawing(context: Context, scene: Scene, palette: Palette, p
 
     fun sky(size: SizeF): Sky {
         val (w, h) = size.width to size.height
-        fun sky(x: Float, rim: Float, planet: Float, reach: Float, stars: Int, words: RectF? = null, sun: Float = 0f, high: Float = 0f) = Sky(
-            w * dp, h * dp, dp, x * dp, rim * dp, planet * dp, reach * dp, sun * dp, high * dp, stars,
-            words?.run { RectF(left * dp, top * dp, right * dp, bottom * dp) } ?: RectF(),
-        )
+        fun sky(x: Float, rim: Float, planet: Float, reach: Float, stars: Int, vararg clear: RectF, sun: Float = 0f, high: Float = 0f) =
+            Sky(w * dp, h * dp, dp, x * dp, rim * dp, planet * dp, reach * dp, sun * dp, high * dp, stars, clear.map { it.scaled(dp) })
+        // No star is where the layouts have words or the switch, with a little room around it. WordsTest checks that.
+        fun switch(left: Float, top: Float) = with(lamp(size)!!.track) { RectF(left - 5, top - 5, left + width() + 5, top + height() + 5) }
         // Where the switch is on, its knob is right above the horizon, as if it were the sun.
         return when (form(size)) {
             Form.TINY -> sky(w / 2, 0.66f * h, planet = 1.6f * w, reach = 0.85f * w, stars = 9, sun = min(0.17f * h, 0.2f * w), high = 0.30f * h)
-            Form.SMALL -> sky(w / 2, max(0.86f * h, h / 2 + 40), planet = 640f, reach = min(0.6f * w, 0.9f * h), stars = 14, RectF(12f, h / 2 - 50, w - 12, h / 2 + 10))
-            Form.SQUARE -> sky(83f, h - 15, planet = 420f, reach = 0.72f * h, stars = 16, RectF(12f, 16f, w - 40, 110f))
-            Form.STRIP -> sky(w - 43, 0.8f * h, planet = 760f, reach = min(165f, 0.43f * w), stars = 18, RectF(18f, h / 2 - 28, w - 128, h / 2 + 28))
-            Form.TALL -> sky(0.62f * w, 0.8f * h, planet = 620f, reach = min(0.92f * h, 220f), stars = 34, RectF(18f, 20f, 210f, 146f), sun = 17f)
-            Form.CLOCK -> sky(w - 43, 0.9f * h, planet = 900f, reach = min(0.8f * h, 190f), stars = 34, RectF(18f, 16f, 280f, h))
+            Form.SMALL -> sky(
+                w / 2, max(0.86f * h, h / 2 + 40), planet = 640f, reach = min(0.6f * w, 0.9f * h), stars = 14,
+                RectF(12f, h / 2 - 68, w - 12, h / 2 + 20), switch(w / 2 - 44, if (h < 140) h / 2 - 8 else h / 2 + 3),
+            )
+            Form.SQUARE -> sky(
+                83f, h - 15, planet = 420f, reach = 0.72f * h, stars = 16,
+                RectF(12f, 16f, min(136f, w - 12), 90f), RectF(12f, 86f, w - 12, 126f), switch(18f, h - 66),
+            )
+            Form.STRIP -> sky(
+                w - 43, 0.8f * h, planet = 760f, reach = min(165f, 0.43f * w), stars = 18,
+                RectF(18f, h / 2 - 28, w - 113, h / 2 + 28), switch(w - 108, h / 2 - 23),
+            )
+            Form.TALL -> sky(
+                0.62f * w, 0.8f * h, planet = 620f, reach = min(0.92f * h, 220f), stars = 34,
+                RectF(18f, 20f, 210f, 146f), RectF(18f, 112f, w - 12, 146f), RectF(18f, h - 64, 142f, h - 12), switch(w - 124, 20f), sun = 17f,
+            )
+            Form.CLOCK -> sky(
+                w - 43, 0.9f * h, planet = 900f, reach = min(0.8f * h, 190f), stars = 34,
+                RectF(18f, 16f, 280f, h), RectF(18f, h - 70, w - 113, h), switch(w - 108, h - 66),
+            )
         }
     }
 

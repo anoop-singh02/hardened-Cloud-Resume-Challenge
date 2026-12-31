@@ -23,6 +23,7 @@ import app.alarmswitch.core.scene
 import app.alarmswitch.core.setEnabled
 import app.alarmswitch.core.switchOff
 import app.alarmswitch.widget.Kind
+import app.alarmswitch.widget.SwitchDrawing
 import java.time.DayOfWeek
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -54,7 +55,7 @@ class WordsTest {
 
     private fun look(letters: Float, use24h: Boolean) {
         RuntimeEnvironment.setFontScale(letters)
-        val scenes = listOf(6 * 60 to 9 * 60, 10 * 60 to 12 * 60 + 55, 23 * 60 + 30 to 30).flatMap { (from, to) -> scenes(from, to, use24h) }.distinct()
+        val scenes = SPANS.flatMap { (from, to) -> scenes(from, to, use24h) }.distinct()
         assertTrue(scenes.size > 20)
         val wrong = sortedMapOf<String, MutableList<String>>()
         for ((kind, sizes) in SIZES) for ((i, size) in sizes.withIndex()) {
@@ -74,6 +75,30 @@ class WordsTest {
             if (i % 10 == 0) System.gc()
         }
         assertEquals("", wrong.entries.joinToString("\n") { (what, where) -> "$what at ${where.distinct()}" })
+    }
+
+    /** Next to a word it would look like a full stop, and at the edge of a switch like a bump. */
+    @Test
+    fun `no star is near the words or the switch`() {
+        val off = SPANS.flatMap { (from, to) -> scenes(from, to, use24h = false) }.distinct().filter { !it.face.on && it.ringing == null }
+        var stars = 0
+        val near = sortedMapOf<String, MutableList<String>>()
+        for ((kind, sizes) in SIZES) for ((i, size) in sizes.withIndex()) {
+            for (scene in off) {
+                val drawing = kind.drawing(context, scene, PALETTE) as? SwitchDrawing ?: continue
+                val host = FrameLayout(context).apply { addView(drawing.draw(size).views.apply(context, this)) }
+                host.layOut(size)
+                val sky = drawing.sky(size).stars
+                stars += sky.size
+                for ((name, place) in host.things()) {
+                    place.inset(-4f, -4f)
+                    if (sky.any { place.contains(it.x, it.y) }) near.getOrPut("$kind: $name") { mutableListOf() } += "$size"
+                }
+            }
+            if (i % 10 == 0) System.gc()
+        }
+        assertTrue(off.size > 5 && stars > 500 * off.size, "There are only $stars for ${off.size}")
+        assertEquals("", near.entries.joinToString("\n") { (what, where) -> "$what at ${where.distinct()}" })
     }
 
     /** All that a widget may have to say about alarms at these times. */
@@ -121,12 +146,15 @@ class WordsTest {
                 if (!room.contains(place)) add("'${text.text}' does not fit into ${around.name}")
             }
         }
-        val things = texts.map { it.name to if (it.background == null) host.place(it.ink(), it) else host.place(it) } +
-            host.shown<Switch>().map { it.name to host.place(it) }
+        val things = host.things()
         for ((i, a) in things.withIndex()) for (b in things.drop(i + 1)) {
             if (RectF(a.second).intersect(RectF(b.second).apply { inset(1.5f, 1.5f) })) add("${a.first} and ${b.first} lie on top of each other")
         }
     }
+
+    /** Every text and switch, with its name and place. */
+    private fun ViewGroup.things(): List<Pair<String, RectF>> = shown<TextView>().filter { it is Switch || it.text.isNotEmpty() }
+        .map { it.name to if (it is Switch || it.background != null) place(it) else place(it.ink(), it) }
 
     private inline fun <reified T : View> ViewGroup.shown(): List<T> = descendants.filterIsInstance<T>().filter { it.isShownIn(this) }.toList()
 
@@ -160,6 +188,9 @@ class WordsTest {
 
     private companion object {
         val PALETTE = Palette.of(Colour.SUNRISE, emptyList())
+
+        /** First and last alarms, among them the shortest and the longest times. */
+        val SPANS = listOf(6 * 60 to 9 * 60, 10 * 60 to 12 * 60 + 55, 23 * 60 + 30 to 30)
 
         /** From one cell to a whole page, and on both sides of where the widgets take another form. */
         val SIZES = mapOf(
