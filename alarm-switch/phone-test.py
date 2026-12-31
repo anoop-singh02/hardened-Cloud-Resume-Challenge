@@ -409,9 +409,14 @@ def sounding():
 def silenced():
     """What Android 17 kept the app from doing with sound. It does that without telling the app.
 
-    Lines with "would be" are about apps that these rules do not apply to yet.
+    Lines with "would be" are about apps that these rules do not apply to yet. And after it was cut off in the
+    middle of an alarm, the app asks for the phone's own volume a moment before it may, and again later. So
+    whether the volume is right is seen from the volume itself, in [until_it_is_loud].
     """
-    held_back = [line.strip() for line in shell("dumpsys audio").splitlines() if "AudioHardening" in line and APP in line and "would be" not in line]
+    held_back = [
+        line.strip() for line in shell("dumpsys audio").splitlines()
+        if "AudioHardening" in line and APP in line and "would be" not in line and "volume control" not in line
+    ]
     return held_back + [player for player in players() if "mutedState:none" not in player]
 
 
@@ -420,6 +425,11 @@ def alarm_volume():
     text = shell("cmd media_session volume --stream 4 --get")
     level, top = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", text).groups()
     return int(level), int(top)
+
+
+def until_it_is_loud(name):
+    until("the alarm volume to go all the way up", lambda: len(set(alarm_volume())) == 1, 10)
+    make_sure(f"Android lets the {name} through: {silenced()}", not silenced())
 
 
 def choose_volume():
@@ -697,6 +707,7 @@ def wake_up(weekday, hour, minute, asleep=True):
 
 
 def touch_the_alarm_screen(monday):
+    choose_volume()
     wake_up(0, 6, 0)
     spare_the_eyes()
     stop = find("Stop")
@@ -762,7 +773,6 @@ def touch_the_widget(tuesday):
 
     # On a phone in use, the alarm is a notification that lies over the top of the home screen, and
     # over the widget. Whoever goes home from the alarm screen has only the widget there.
-    choose_volume()
     wake_up(1, 6, 0)
     go_home()
     pill = middle(until("Stop on the widget", lambda: on_the_widget("pill")))
@@ -1345,7 +1355,7 @@ def sleep_until_the_next_one(monday):
     late = now() - monday - 300
     make_sure(f"it is on time, and not {late} s late", late < 10)
     until("the alarm screen", lambda: "RingActivity" in on_top())
-    make_sure(f"Android lets the sound through: {silenced()}", not silenced())
+    until_it_is_loud("6:05 AM alarm")
     say(f"after five real minutes on a sleeping phone, 6:05 rings, {late} s after its time")
     shot("1-five-minutes-later")
     tap("Stop")
@@ -1365,8 +1375,7 @@ def alarm(i):
 def until_it_rings(name, seconds):
     until(f"the {name}", lambda: sounding() and find(name) is not None, seconds)
     until("a screen of its own for it", lambda: "RingActivity" in on_top(), 10)
-    until("the alarm volume to go all the way up", lambda: len(set(alarm_volume())) == 1, 10)
-    make_sure(f"Android lets the {name} through: {silenced()}", not silenced())
+    until_it_is_loud(name)
 
 
 def restart():
@@ -1520,6 +1529,10 @@ def close_the_app(monday):
     def known():
         return re.search(rf"\* Recent #\d+: Task\{{[^\n]*:{APP}\b", shell("dumpsys activity recents")) is not None
 
+    def press_ok():
+        tap("OK")
+        until("the alarm screen to go away", lambda: "RingActivity" not in on_top())
+
     def swipe_it_away():
         open_app()
         until("the app in the phone's list of recent ones", known)
@@ -1546,6 +1559,7 @@ def close_the_app(monday):
 
     minute = 20
     for what, close, stopped in (
+        ("Stop and OK", press_ok, True),
         ("swiping the app away while an alarm rings", swipe_it_away, False),
         ("swiping it away between two alarms", swipe_it_away, True),
         ("Stop in the list of active apps while an alarm rings", stop_it, False),
