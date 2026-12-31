@@ -272,6 +272,12 @@ def veiled(dot, beneath):
     return 0 < veil < 0.85 and abs(dot[0] - (1 - veil) * beneath[0] - veil * 200) < 40
 
 
+def brighter(one, other):
+    """Whether [one] is the [other] with nothing but some light on it."""
+    pairs = list(zip(one.dots(), other.dots()))
+    return 1000 * sum(any(a < b - 40 for a, b in zip(p, q)) for p, q in pairs if p != q) / len(pairs) < 1
+
+
 def sunlight(widget):
     """How many of its pixels in a thousand the sun shines on. It is up while the alarms are on, and only then."""
     dots = picture_of(area_of(widget)).dots()
@@ -502,6 +508,8 @@ def add_from_the_page(kind):
         until("the page again", lambda: find("Widgets"))
     else:
         until(f"the home screen to open with the {kind}", lambda: APP not in on_top() and find(question) is None and find(kind))
+        # In a hurry it can put the same one there twice. Then Android only draws one of them.
+        make_sure(f"it has added the {kind} once", sum(re.fullmatch(kind, words(node)) is not None for node in nodes()) == 1)
 
 
 def short(widget):
@@ -513,8 +521,6 @@ def add_the_widget():
     follow_the_hint("Choose a widget")
     add_from_the_page("Alarm switch")
     until("the switch on it", lambda: find("Alarms for tomorrow"))
-    # In a hurry, the home screen of the emulator once put the same one there twice. Then Android only draws one of them.
-    make_sure("the home screen has added it once", sum(words(node) == "Alarms for tomorrow" for node in nodes()) == 1)
 
 
 def add_the_tile():
@@ -956,15 +962,18 @@ def plays(name, place, area):
     make_sure(f"{name}: something changes", difference(before, after) > 20)
     from_before = [difference(picture, before) for _, picture in moving]
     from_after = [difference(picture, after) for _, picture in moving]
-    begins = next((at for (at, _), changed in zip(moving, from_before) if changed > 10), None)
+    # This phone can take seconds until it has the film. All that shows by then is the light of the touch, for a moment.
+    waits = 1 + max((i for i, changed in enumerate(from_before) if not changed), default=-1)
+    begins = moving[waits][0] if waits < len(moving) else None
     print(f"    {name}, how far each picture is from the first and the last:", flush=True)
     print("   ", *(f"{at - (begins or 0):.1f}s {a:.0f}/{b:.0f}" for (at, _), a, b in zip(moving, from_before, from_after)), flush=True)
     # Even at rest, a film is not quite the picture that stays, as this phone draws red frames on it. So what shows it
     # on its way has to be different from its own end as well.
-    played = [picture for (_, picture), a, b in zip(moving, from_before, from_after) if a > 10 and b > 0]
+    played = [picture for (_, picture), a, b in list(zip(moving, from_before, from_after))[waits:] if a > 10 and b > 0]
     on_its_way = [picture for picture in played if difference(picture, played[-1]) > 1]
     strip = [before, *on_its_way, *played[-1:], after]
     Picture([row for picture in strip for row in [*picture.rows, *[bytes(4 * before.width)] * 12]]).save(name)
+    make_sure(f"{name}: it does not go back to how it was", all(brighter(picture, before) for _, picture in moving[:waits]))
     make_sure(f"{name}: all of it can be played", all(blacks(picture) < max(blacks(before), blacks(after)) + 100 for _, picture in moving))
     rest = [b for (at, _), b in zip(moving, from_after) if begins is not None and at > begins + 2]
     make_sure(f"{name}: it ends like the picture that stays", all(b < 30 for b in rest))
