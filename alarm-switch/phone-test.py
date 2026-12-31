@@ -189,6 +189,10 @@ def go_home(widget="Alarm (switch|sun|sunrise|clock|dial|week|button)"):
     """Opens the home screen at the page with this widget, or else at the first one that has any."""
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
     time.sleep(2)
+    if find(widget) is None:
+        # It opens at the page where it was left. From there, the same button leads to the first one.
+        shell("input keyevent KEYCODE_HOME")
+        time.sleep(1)
 
     def look():
         # The home screen puts its name on it. While it moves, there is nothing else to know it by.
