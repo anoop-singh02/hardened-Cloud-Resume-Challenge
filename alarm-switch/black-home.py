@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Only for now: why did the home screen stay black once, after Android had started it again?
 
-black-home.py <with or without the widget> <seconds before Home, or "any"> <folder of the app>
+black-home.py <with or without the widget> <how often Home is pressed> <"test" or "any" time between> <folder of the app>
 """
 
 import importlib.util
@@ -16,7 +16,7 @@ spec.loader.exec_module(t)
 
 LAUNCHER = "com.android.launcher3"
 HOME = "input keyevent KEYCODE_HOME"
-MINUTES = 22
+MINUTES = 15
 
 
 def black():
@@ -58,52 +58,68 @@ def turn_the_alarms(off, first):
 
 
 def main():
-    widget, pause, folder = sys.argv[1] == "with", sys.argv[2], pathlib.Path(sys.argv[3])
+    widget, presses, pause, folder = sys.argv[1] == "with", int(sys.argv[2]), sys.argv[3], pathlib.Path(sys.argv[4])
     t.prepare()
     first = t.set_the_alarms(folder / "alarm-switch.apk")
     t.shell("cmd uimode night no")
     if widget:
         t.add_the_widget()
     t.add_the_tile()
-    sign = "Alarm switch" if widget else "Phone"
     end = time.monotonic() + MINUTES * 60
-    tries = late = stuck = 0
-    while time.monotonic() < end and stuck < 5:
-        tries += 1
-        t.shell(HOME)
-        t.until(f"the {sign} on the home screen", lambda: t.find(sign), 60)
-        if widget:
-            t.tap("Alarms for tomorrow")
-            t.until("the switch to be off", lambda: t.rings()[:1] == [first + t.DAY])
-            t.until("the widget to say so", lambda: t.find("Off tomorrow"))
-        else:
-            turn_the_alarms(True, first)
-        t.shell(f"am start -W -n {t.APP}/.ui.MainActivity")
-        time.sleep(2)
-        turn_the_alarms(False, first)
-        t.shell("logcat -c")
-        t.shell(f"kill -9 $(pidof {LAUNCHER})")
-        wait = random.uniform(0.3, 5) if pause == "any" else float(pause)
-        time.sleep(wait)
-        t.shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; {HOME}")
-        time.sleep(2)
-        if t.find(sign) is not None:
-            continue
-        late += 1
-        print(f"Try {tries}, Home after {wait:.1f} s: not there at the first look, {'black' if black() else 'not black'}", flush=True)
-        if black():
+    tries = stuck = 0
+    longest = 0
+    try:
+        while time.monotonic() < end and stuck < 4:
+            tries += 1
+            if widget:
+                t.go_home("Alarm switch")
+                t.tap("Alarms for tomorrow")
+                t.until("the switch to be off", lambda: t.rings()[:1] == [first + t.DAY])
+                t.until("the widget to say so", lambda: t.find("Off tomorrow"))
+            else:
+                t.shell(HOME)
+                t.until("the home screen", lambda: t.find("Phone"), 60)
+                turn_the_alarms(True, first)
+            t.shell(f"am start -W -n {t.APP}/.ui.MainActivity")
+            time.sleep(2)
+            turn_the_alarms(False, first)
+            t.shell("logcat -c")
+            t.shell(f"kill -9 $(pidof {LAUNCHER})")
+            time.sleep(3)
+            t.shell(f"input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; {HOME}")
+            between = 2
+            if presses == 2:
+                if pause == "test":
+                    # As the test had it when the screen stayed black.
+                    time.sleep(2)
+                    t.find("Alarm switch")
+                else:
+                    between = random.uniform(0, 6)
+                    time.sleep(between)
+                t.shell(HOME)
+            time.sleep(1)
+            began = time.monotonic()
+            dark = black()
+            while dark and time.monotonic() - began < 25:
+                time.sleep(1)
+                dark = black()
+            if not dark:
+                longest = max(longest, time.monotonic() - began)
+                continue
+            stuck += 1
+            print(f"Try {tries}: black for 25 seconds, {between:.1f} s between the presses", flush=True)
             evidence(f"{tries}-black")
-        time.sleep(8)
-        if t.find(sign) is not None:
-            print("    there ten seconds later", flush=True)
-            continue
-        stuck += 1
-        evidence(f"{tries}-still")
-        for what, how in (("Home again", HOME), ("a swipe", "input swipe 950 1500 150 1500 250"), ("starting it again", f"kill -9 $(pidof {LAUNCHER})")):
-            t.shell(how)
-            time.sleep(8)
-            print(f"    after {what}: {'black' if black() else 'not black'}, {'there' if t.find(sign) is not None else 'not there'}", flush=True)
-    print(f"RESULT {sys.argv[1]} the widget, Home after {pause} s: {tries} tries, {late} not there at the first look, {stuck} stuck", flush=True)
+            for what, how in (("a swipe", "input swipe 950 1500 150 1500 250"), ("Home again", HOME), ("opening the app and Home", f"am start -W -n {t.APP}/.ui.MainActivity; sleep 2; {HOME}"),
+                              ("starting it again", f"kill -9 $(pidof {LAUNCHER})")):
+                t.shell(how)
+                time.sleep(6)
+                dark = black()
+                print(f"    after {what}: {'black' if dark else 'not black any more'}", flush=True)
+                if not dark:
+                    break
+    finally:
+        print(f"RESULT {sys.argv[1]} the widget, Home pressed {presses} time(s), pause {pause}: {tries} tries, {stuck} times black, "
+              f"else there after at most {longest:.0f} s", flush=True)
 
 
 if __name__ == "__main__":

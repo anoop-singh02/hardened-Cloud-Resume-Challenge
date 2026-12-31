@@ -72,7 +72,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [day, touches, later, widgets, update, morning, sleep,
-               black-with-3-a, black-with-3-b, black-with-any-a, black-with-any-b, black-without-3-a, black-without-any-a]
+               black-with-2-test, black-with-2-any, black-without-2-test, black-without-2-any, black-with-1-test, black-without-1-test]
     env:
       ANDROID: system-images;android-37.2;default;x86_64
     steps:
@@ -128,8 +128,8 @@ jobs:
       - name: Start the home screen again and again
         if: ${{ startsWith(matrix.part, 'black') }}
         run: |
-          IFS=- read -r _ widget pause _ <<< "${{ matrix.part }}"
-          python3 black-home.py "$widget" "$pause" "$RUNNER_TEMP/this"
+          IFS=- read -r _ widget presses pause <<< "${{ matrix.part }}"
+          python3 black-home.py "$widget" "$presses" "$pause" "$RUNNER_TEMP/this"
       # Only for looking at it from where this is written. It goes again before this is merged.
       - name: Show the pictures
         if: always()
